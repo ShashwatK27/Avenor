@@ -12,13 +12,20 @@ A ViewSet bundles the standard endpoints for a model:
 we add the all-important human-approval gate.
 """
 
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status as http_status
 from rest_framework import viewsets
-from rest_framework.decorators import action
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .models import Claim, Subscription, Transaction
+from .mongo import get_db
 from .serializers import (
     ClaimSerializer,
     SubscriptionSerializer,
@@ -86,3 +93,66 @@ class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         return Response(ClaimSerializer(claim).data)
+
+
+# =============================================================
+# Webhook ingestion (Feature 1): simulated billing feed.
+# This is a MACHINE endpoint — external systems POST here, so it's
+# AllowAny (no JWT). In production you'd verify a shared secret /
+# signature header instead. It demonstrates the two-database pattern:
+#   raw payload -> MongoDB   |   clean fields -> PostgreSQL
+# =============================================================
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def charge_webhook(request):
+    """POST /api/webhooks/charge/
+    Accepts a messy charge event, stores it raw in Mongo, then
+    normalizes the useful bits into a Postgres Transaction."""
+    payload = request.data
+
+    # --- 1) Store the RAW payload verbatim in MongoDB (nothing lost) ---
+    db = get_db()
+    inserted = db.raw_events.insert_one({
+        "source": "billing_webhook",
+        "raw_payload": payload,
+        "received_at": timezone.now().isoformat(),
+    })
+    mongo_id = str(inserted.inserted_id)
+
+    # --- 2) Figure out WHOSE charge this is (demo: account_ref=username) ---
+    User = get_user_model()
+    user = (User.objects.filter(username=payload.get("account_ref")).first()
+            or User.objects.first())
+    if user is None:
+        return Response({"error": "no users exist to attach this charge to"},
+                        status=http_status.HTTP_400_BAD_REQUEST)
+
+    # --- 3) Pull the CLEAN fields out of the messy shape ---
+    merchant = payload.get("merchant") or {}
+    merchant_name = merchant.get("name") or payload.get("merchant_name") or "Unknown"
+    raw_amount = payload.get("amount")
+    amount = Decimal(str(raw_amount)) if raw_amount is not None else Decimal("0")
+    charged_at = parse_datetime(payload.get("occurred_at") or "") or timezone.now()
+
+    # --- 4) Upsert the Subscription (track latest price) + log the Transaction ---
+    sub, _ = Subscription.objects.get_or_create(
+        user=user, merchant_name=merchant_name,
+        defaults={"current_amount": amount},
+    )
+    sub.current_amount = amount
+    sub.save(update_fields=["current_amount"])
+
+    txn = Transaction.objects.create(
+        user=user, subscription=sub, amount=amount,
+        charged_at=charged_at, mongo_event_id=mongo_id,  # the bridge to Mongo
+    )
+
+    return Response(
+        {
+            "stored_in_mongo": mongo_id,
+            "created_transaction": TransactionSerializer(txn).data,
+            "merchant": merchant_name,
+            "subscription_current_amount": str(sub.current_amount),
+        },
+        status=http_status.HTTP_201_CREATED,
+    )
