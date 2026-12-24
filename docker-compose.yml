@@ -84,6 +84,34 @@ services:
       timeout: 5s
       retries: 10
 
+  # -----------------------------------------------------------
+  # Django + DRF control plane (our first application service).
+  # "build:" means: build this image from a Dockerfile (unlike
+  # the DBs which pull a prebuilt "image:"). The folder holds
+  # the Dockerfile we wrote.
+  # -----------------------------------------------------------
+  control-plane:
+    build: ./services/control-plane
+    container_name: claimpilot_control_plane
+    restart: unless-stopped
+    # Load POSTGRES_* etc. from the same .env the databases use.
+    env_file:
+      - .env
+    ports:
+      # Reach Django from your laptop at http://localhost:8000
+      - "8000:8000"
+    volumes:
+      # Bind-mount the source code INTO the container. Now editing
+      # a .py file on your laptop is instantly seen inside the
+      # container, and Django's auto-reloader restarts for you.
+      # (This is a DEV convenience; production bakes code into the image.)
+      - ./services/control-plane:/app
+    depends_on:
+      # Don't start Django until Postgres passes its healthcheck —
+      # otherwise the first DB connection could race and fail.
+      postgres:
+        condition: service_healthy
+
 # Named volumes live on your machine but are managed by Docker.
 # Removing them (docker compose down -v) wipes all stored data.
 volumes:

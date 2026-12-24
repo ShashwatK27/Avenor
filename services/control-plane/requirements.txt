@@ -1,0 +1,9 @@
+# ClaimPilot control plane (Django) — Python dependencies.
+# Pinned to exact versions so every machine builds the SAME environment
+# (this is the "no snowflakes" promise from the Docker theory).
+
+Django==5.1.4                      # the web framework (ORM, admin, auth, migrations)
+djangorestframework==3.15.2        # DRF: turns Django into a JSON REST API toolkit
+djangorestframework-simplejwt==5.3.1  # JWT login tokens for the API
+psycopg2-binary==2.9.10            # PostgreSQL driver so Django can talk to Postgres
+python-dotenv==1.0.1               # load settings from environment / .env

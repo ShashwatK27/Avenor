@@ -1,0 +1,8 @@
+# Keep these OUT of the Docker image (smaller, faster, safer builds).
+__pycache__/
+*.py[cod]
+*.sqlite3
+.env
+.venv/
+venv/
+.git/
