@@ -144,3 +144,16 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# Django REST Framework config.
+REST_FRAMEWORK = {
+    # DEV ONLY: open endpoints so we can test with curl.
+    # TODO(next step): switch to IsAuthenticated + JWT auth.
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.AllowAny',
+    ],
+    # Long lists come back in pages of 25 instead of all at once.
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 25,
+}

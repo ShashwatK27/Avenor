@@ -1,0 +1,45 @@
+"""
+Serializers = translators between model objects and JSON.
+
+A ModelSerializer looks at the model and auto-builds the JSON fields.
+`read_only_fields` are ones the API will SEND but never let a client SET
+directly — e.g. a claim's `status` must only change through the
+approve/reject endpoints, never by a client PATCHing it to "RESOLVED".
+"""
+
+from rest_framework import serializers
+
+from .models import Claim, Subscription, Transaction
+
+
+class SubscriptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Subscription
+        fields = [
+            "id", "merchant_name", "current_amount",
+            "billing_cycle", "status", "created_at",
+        ]
+        read_only_fields = ["created_at"]
+
+
+class TransactionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Transaction
+        fields = [
+            "id", "subscription", "amount", "charged_at",
+            "mongo_event_id", "created_at",
+        ]
+        read_only_fields = ["created_at"]
+
+
+class ClaimSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Claim
+        fields = [
+            "id", "merchant_name", "claim_type", "estimated_refund",
+            "status", "policy_citation", "langgraph_thread_id",
+            "created_at", "resolved_at",
+        ]
+        # status/resolved_at change ONLY via the state machine
+        # (approve/reject), never by a direct write from a client.
+        read_only_fields = ["status", "resolved_at", "created_at"]
