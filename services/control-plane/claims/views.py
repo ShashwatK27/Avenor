@@ -12,7 +12,6 @@ A ViewSet bundles the standard endpoints for a model:
 we add the all-important human-approval gate.
 """
 
-from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from rest_framework import status as http_status
 from rest_framework import viewsets
@@ -27,30 +26,30 @@ from .serializers import (
 )
 
 
-class AttachUserMixin:
-    """On create, set the row's owner.
-    TODO(next step/JWT): once auth is on, use ONLY self.request.user and
-    drop the fallback. The fallback (first user) is a dev convenience so
-    we can test with curl before login exists."""
+class OwnedByUserMixin:
+    """Scope every endpoint to the logged-in user:
+      - get_queryset: you only SEE your own rows (no peeking at others')
+      - perform_create: new rows are owned by YOU automatically
+    Because auth is now required, self.request.user is always a real user."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(user=self.request.user)
 
     def perform_create(self, serializer):
-        user = self.request.user
-        if not user.is_authenticated:
-            user = get_user_model().objects.first()  # dev-only fallback
-        serializer.save(user=user)
+        serializer.save(user=self.request.user)
 
 
-class SubscriptionViewSet(AttachUserMixin, viewsets.ModelViewSet):
+class SubscriptionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     queryset = Subscription.objects.all()
     serializer_class = SubscriptionSerializer
 
 
-class TransactionViewSet(AttachUserMixin, viewsets.ModelViewSet):
+class TransactionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     queryset = Transaction.objects.all()
     serializer_class = TransactionSerializer
 
 
-class ClaimViewSet(AttachUserMixin, viewsets.ModelViewSet):
+class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     queryset = Claim.objects.all()
     serializer_class = ClaimSerializer
 

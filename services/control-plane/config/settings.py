@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -148,12 +149,24 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Django REST Framework config.
 REST_FRAMEWORK = {
-    # DEV ONLY: open endpoints so we can test with curl.
-    # TODO(next step): switch to IsAuthenticated + JWT auth.
+    # HOW a request proves who it is:
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        # Primary: a JWT in the "Authorization: Bearer <token>" header.
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # Also allow session login so the /api/ browsable UI works in a browser.
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    # DEFAULT: every endpoint now REQUIRES a logged-in user.
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ],
     # Long lists come back in pages of 25 instead of all at once.
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 25,
+}
+
+# JWT token lifetimes.
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),   # short-lived, sent everywhere
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),      # used only to mint new access tokens
 }

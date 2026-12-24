@@ -16,9 +16,19 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import include, path
+from rest_framework_simplejwt.views import (
+    TokenObtainPairView,
+    TokenRefreshView,
+)
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    # Everything under /api/ is handled by the claims app's router.
+
+    # Auth: POST username+password here to get {access, refresh} tokens.
+    path('api/auth/login/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
+    # POST a refresh token here to get a fresh access token.
+    path('api/auth/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+
+    # Everything else under /api/ is handled by the claims app's router.
     path('api/', include('claims.urls')),
 ]
