@@ -1,0 +1,92 @@
+# =============================================================
+# ClaimPilot — infrastructure (data layer only, for now).
+#
+# "docker compose up" reads this file and starts each service
+# listed under `services:` as its own isolated container.
+# They all share a private network, so they can talk to each
+# other by SERVICE NAME (e.g. "postgres", "mongo", "redis").
+#
+# We start with ONLY the databases. Django/Express get added
+# in later steps once we have code for them.
+# =============================================================
+
+services:
+  # -----------------------------------------------------------
+  # PostgreSQL + pgvector
+  # We use the "pgvector/pgvector" image instead of plain
+  # "postgres" because it ships the `vector` extension we need
+  # later for AI similarity search on policy text.
+  # -----------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: claimpilot_postgres
+    restart: unless-stopped
+    environment:
+      # These are read by the official postgres image on first
+      # boot to create the DB + user. Values come from .env.
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # host:container — lets you connect from your laptop on
+      # localhost:5432 (e.g. with a DB GUI like DBeaver).
+      - "5432:5432"
+    volumes:
+      # Named volume => data survives "docker compose down".
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Compose can wait for this to pass before starting
+      # services that depend on postgres. pg_isready checks
+      # the server is actually accepting connections.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # -----------------------------------------------------------
+  # MongoDB — schemaless document store for messy data:
+  # raw receipts, scraped policies, AI reasoning traces.
+  # -----------------------------------------------------------
+  mongo:
+    image: mongo:7
+    container_name: claimpilot_mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      # Ping the admin DB to confirm Mongo is up.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # -----------------------------------------------------------
+  # Redis — in-memory store. Two jobs later:
+  #   1) message broker for Celery background workers
+  #   2) token-bucket rate limiter for the LLM gateway
+  # -----------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: claimpilot_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+# Named volumes live on your machine but are managed by Docker.
+# Removing them (docker compose down -v) wipes all stored data.
+volumes:
+  pgdata:
+  mongodata:
+  redisdata:

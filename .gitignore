@@ -1,0 +1,27 @@
+# --- Secrets & environment ---
+.env
+*.env
+!.env.example
+
+# --- Python / Django ---
+__pycache__/
+*.py[cod]
+*.sqlite3
+.venv/
+venv/
+staticfiles/
+
+# --- Node / TypeScript ---
+node_modules/
+dist/
+*.log
+npm-debug.log*
+
+# --- Docker volumes (just in case) ---
+pgdata/
+mongodata/
+
+# --- Editor / OS ---
+.DS_Store
+.idea/
+.vscode/
