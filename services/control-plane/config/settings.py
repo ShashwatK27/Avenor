@@ -52,7 +52,8 @@ INSTALLED_APPS = [
     # Third-party
     'rest_framework',  # Django REST Framework: builds our JSON API
 
-    # Local apps (added in later steps, e.g. 'claims')
+    # Local apps
+    'claims',  # subscriptions, transactions, and the claim state machine
 ]
 
 MIDDLEWARE = [
