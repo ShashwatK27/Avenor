@@ -11,6 +11,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
+from pgvector.django import VectorField
 
 
 class Subscription(models.Model):
@@ -175,3 +176,27 @@ class Claim(models.Model):
 
     def __str__(self):
         return f"{self.claim_type} @ {self.merchant_name} [{self.status}]"
+
+
+class PolicyChunk(models.Model):
+    """A small piece of a merchant/airline policy, plus its embedding.
+
+    A long policy document is split into chunks (short passages). Each chunk
+    is turned into an embedding (a list of 384 numbers capturing its meaning)
+    and stored here. To answer a question we embed the question and find the
+    chunks whose embeddings are CLOSEST — that's semantic search (RAG)."""
+
+    merchant_name = models.CharField(max_length=120)
+    content = models.TextField()  # the actual policy passage text
+
+    # The 384-number meaning-fingerprint. Null until we compute it.
+    # 384 matches the local embedding model 'all-MiniLM-L6-v2'.
+    embedding = VectorField(dimensions=384, null=True, blank=True)
+
+    # Link back to the full policy document stored in MongoDB.
+    source_doc_id = models.CharField(max_length=64, null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.merchant_name} chunk #{self.id}"

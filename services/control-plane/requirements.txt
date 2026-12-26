@@ -7,4 +7,5 @@ djangorestframework==3.15.2        # DRF: turns Django into a JSON REST API tool
 djangorestframework-simplejwt==5.3.1  # JWT login tokens for the API
 psycopg2-binary==2.9.10            # PostgreSQL driver so Django can talk to Postgres
 pymongo==4.10.1                    # MongoDB driver (raw document store)
+pgvector==0.3.6                    # Django field + helpers for the Postgres vector type
 python-dotenv==1.0.1               # load settings from environment / .env
