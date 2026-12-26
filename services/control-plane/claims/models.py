@@ -128,6 +128,9 @@ class Claim(models.Model):
     )
     # The exact policy clause the Policy Verifier agent cited (Feature 3).
     policy_citation = models.TextField(blank=True, default="")
+    # The reference number the merchant returned once the claim was filed
+    # (set by the Executor after a human approves). Proof it was submitted.
+    merchant_reference = models.CharField(max_length=64, blank=True, default="")
     # Links this claim to its paused LangGraph run so it can be resumed
     # after the human approves (Feature 3 / Week 3).
     langgraph_thread_id = models.CharField(max_length=64, null=True, blank=True)

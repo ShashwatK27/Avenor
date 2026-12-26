@@ -12,6 +12,7 @@ A ViewSet bundles the standard endpoints for a model:
 we add the all-important human-approval gate.
 """
 
+import uuid
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -31,7 +32,7 @@ from .serializers import (
     SubscriptionSerializer,
     TransactionSerializer,
 )
-from .tasks import verify_claim_task
+from .tasks import submit_claim_task, verify_claim_task
 
 
 class OwnedByUserMixin:
@@ -104,6 +105,8 @@ class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
                 {"error": exc.messages[0]},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
+        # Approved! Hand the actual filing to the Executor in the background.
+        submit_claim_task.delay(claim.id)
         return Response(ClaimSerializer(claim).data)
 
     @action(detail=True, methods=["post"])
@@ -182,3 +185,40 @@ def charge_webhook(request):
         },
         status=http_status.HTTP_201_CREATED,
     )
+
+
+# =============================================================
+# Mock Merchant API (Feature 5): a STAND-IN for a real merchant's
+# claim desk (Netflix support, IndiGo refunds, etc.). The Executor
+# POSTs a filed claim here over HTTP and gets back a decision +
+# reference number. This lets us demo the full loop safely, with
+# no real company involved. It's a MACHINE endpoint -> AllowAny.
+#
+# Rule: if the claim carries a policy citation (i.e. it passed the
+# Policy Verifier), the merchant "approves" it; otherwise it denies.
+# =============================================================
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def mock_merchant_claim(request):
+    """POST /api/mock-merchant/claims/
+    Pretend to be the merchant receiving a filed claim."""
+    payload = request.data
+    citation = (payload.get("citation") or "").strip()
+    merchant = payload.get("merchant_name") or "Unknown"
+
+    if citation:
+        reference = f"MCK-{uuid.uuid4().hex[:8].upper()}"
+        return Response({
+            "decision": "APPROVED",
+            "reference": reference,
+            "merchant": merchant,
+            "refund_amount": payload.get("amount", "0"),
+            "message": f"{merchant} approved the claim. Ref {reference}.",
+        })
+
+    return Response({
+        "decision": "DENIED",
+        "reference": "",
+        "merchant": merchant,
+        "message": f"{merchant} denied the claim: no supporting policy citation.",
+    })

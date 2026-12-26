@@ -37,9 +37,11 @@ class ClaimSerializer(serializers.ModelSerializer):
         model = Claim
         fields = [
             "id", "merchant_name", "claim_type", "estimated_refund",
-            "status", "policy_citation", "langgraph_thread_id",
-            "created_at", "resolved_at",
+            "status", "policy_citation", "merchant_reference",
+            "langgraph_thread_id", "created_at", "resolved_at",
         ]
-        # status/resolved_at change ONLY via the state machine
-        # (approve/reject), never by a direct write from a client.
-        read_only_fields = ["status", "resolved_at", "created_at"]
+        # status/resolved_at/merchant_reference change ONLY via the state
+        # machine + executor, never by a direct write from a client.
+        read_only_fields = [
+            "status", "resolved_at", "merchant_reference", "created_at",
+        ]

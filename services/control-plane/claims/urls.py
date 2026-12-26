@@ -12,6 +12,7 @@ from .views import (
     SubscriptionViewSet,
     TransactionViewSet,
     charge_webhook,
+    mock_merchant_claim,
 )
 
 router = DefaultRouter()
@@ -21,4 +22,5 @@ router.register(r"transactions", TransactionViewSet, basename="transaction")
 
 urlpatterns = router.urls + [
     path("webhooks/charge/", charge_webhook, name="charge-webhook"),
+    path("mock-merchant/claims/", mock_merchant_claim, name="mock-merchant-claim"),
 ]

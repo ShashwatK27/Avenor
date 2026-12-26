@@ -37,7 +37,12 @@ SECRET_KEY = env('DJANGO_SECRET_KEY',
 DEBUG = env('DJANGO_DEBUG', '1') in ('1', 'true', 'True')
 
 # Which hostnames this server will answer to. Space-separated in the env var.
-ALLOWED_HOSTS = env('DJANGO_ALLOWED_HOSTS', 'localhost 127.0.0.1 [::1]').split()
+# 'control-plane' is here so OTHER containers (the Celery worker's Executor)
+# can call this server by its docker-compose service name without Django
+# rejecting the Host header as a DisallowedHost.
+ALLOWED_HOSTS = env(
+    'DJANGO_ALLOWED_HOSTS', 'localhost 127.0.0.1 [::1] control-plane'
+).split()
 
 
 # Application definition
@@ -191,3 +196,15 @@ CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TIMEZONE = TIME_ZONE
 # Keep retrying the broker connection on startup (quiets a 6.0 deprecation warning).
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+
+# ----------------------------------------------------------------
+# Executor -> Mock Merchant API. The worker calls this URL to "file"
+# an approved claim. Default points at the control-plane service by
+# its compose name (where the mock desk lives for now). In real life
+# this would be each merchant's actual endpoint.
+# ----------------------------------------------------------------
+MOCK_MERCHANT_URL = env(
+    'MOCK_MERCHANT_URL',
+    'http://control-plane:8000/api/mock-merchant/claims/',
+)

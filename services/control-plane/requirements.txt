@@ -13,3 +13,4 @@ google-genai==1.8.0                # Google Gemini SDK (the reasoning LLM)
 python-dotenv==1.0.1               # load settings from environment / .env
 celery==5.4.0                      # background task queue (runs slow work off the web request)
 redis==6.1.0                       # Python Redis client — Celery's link to the Redis broker (kombu needs >=6.1)
+requests==2.32.3                   # HTTP client — the Executor calls the (mock) merchant API with it
