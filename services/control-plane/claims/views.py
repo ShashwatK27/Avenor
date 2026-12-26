@@ -31,7 +31,7 @@ from .serializers import (
     SubscriptionSerializer,
     TransactionSerializer,
 )
-from .verifier import verify_and_advance
+from .tasks import verify_claim_task
 
 
 class OwnedByUserMixin:
@@ -66,20 +66,25 @@ class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def verify(self, request, pk=None):
         """POST /api/claims/<id>/verify/
-        Run the Policy Verifier (RAG + Gemini) on this claim. If the policy
-        supports it, the claim advances to PENDING_APPROVAL (waiting for the
-        human); otherwise it is REJECTED. The cited clause is saved on the
-        claim. An optional {"situation": "..."} in the body overrides the
-        auto-generated description of the claim."""
-        claim = self.get_object()
-        try:
-            verdict = verify_and_advance(claim, request.data.get("situation", ""))
-        except ValidationError as exc:
-            return Response(
-                {"error": exc.messages[0]},
-                status=http_status.HTTP_400_BAD_REQUEST,
-            )
-        return Response({"verdict": verdict, "claim": ClaimSerializer(claim).data})
+        QUEUE the Policy Verifier (RAG + Gemini) to run in the background.
+        Returns immediately with 202 Accepted — it does NOT wait for the slow
+        AI call. A Celery worker picks up the job and advances the claim to
+        PENDING_APPROVAL (if eligible) or REJECTED. Poll GET /api/claims/<id>/
+        to see the result once the worker finishes. An optional
+        {"situation": "..."} in the body overrides the auto description."""
+        claim = self.get_object()  # 404s / scopes to the user before we queue
+        async_result = verify_claim_task.delay(
+            claim.id, request.data.get("situation", "")
+        )
+        return Response(
+            {
+                "status": "queued",
+                "message": "Verification is running in the background.",
+                "task_id": async_result.id,
+                "claim": ClaimSerializer(claim).data,
+            },
+            status=http_status.HTTP_202_ACCEPTED,
+        )
 
     # ---- The Human-in-the-Loop gate, as HTTP endpoints ----
 

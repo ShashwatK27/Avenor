@@ -11,3 +11,5 @@ pgvector==0.3.6                    # Django field + helpers for the Postgres vec
 fastembed==0.4.2                   # lightweight local text embeddings (all-MiniLM-L6-v2, 384-dim)
 google-genai==1.8.0                # Google Gemini SDK (the reasoning LLM)
 python-dotenv==1.0.1               # load settings from environment / .env
+celery==5.4.0                      # background task queue (runs slow work off the web request)
+redis==6.1.0                       # Python Redis client — Celery's link to the Redis broker (kombu needs >=6.1)

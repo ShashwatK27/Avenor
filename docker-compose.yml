@@ -114,6 +114,34 @@ services:
       # otherwise the first DB connection could race and fail.
       postgres:
         condition: service_healthy
+      # Redis must be up so the web app can enqueue background jobs.
+      redis:
+        condition: service_healthy
+
+  # -----------------------------------------------------------
+  # Celery worker — the "cook". Same code/image as control-plane,
+  # but instead of serving HTTP it runs the Celery worker loop:
+  # pull job tickets off Redis and execute them (the slow Gemini
+  # verification). Scale it later with `--scale worker=3`.
+  # -----------------------------------------------------------
+  worker:
+    build: ./services/control-plane
+    container_name: claimpilot_worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    # No ports: the worker talks OUT to Redis/Postgres, nothing talks in.
+    command: celery -A config worker --loglevel=info
+    volumes:
+      # Same code mount + model cache as control-plane (the worker
+      # runs the embedding model + verifier, so it needs both).
+      - ./services/control-plane:/app
+      - modelcache:/app/.model_cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 # Named volumes live on your machine but are managed by Docker.
 # Removing them (docker compose down -v) wipes all stored data.

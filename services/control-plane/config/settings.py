@@ -170,3 +170,24 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),   # short-lived, sent everywhere
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),      # used only to mint new access tokens
 }
+
+
+# ----------------------------------------------------------------
+# Celery (background tasks) — see config/celery.py.
+# "redis://redis:6379/0" = the Redis SERVICE in docker-compose,
+# database #0. The BROKER is the rail where job tickets go; the
+# RESULT_BACKEND (db #1) stores each job's outcome so we can look
+# it up later. HOST is the compose service name 'redis'.
+# ----------------------------------------------------------------
+_REDIS_HOST = env('REDIS_HOST', 'redis')
+_REDIS_PORT = env('REDIS_PORT', '6379')
+CELERY_BROKER_URL = f'redis://{_REDIS_HOST}:{_REDIS_PORT}/0'
+CELERY_RESULT_BACKEND = f'redis://{_REDIS_HOST}:{_REDIS_PORT}/1'
+
+# Send/receive tasks as JSON (readable, language-neutral).
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TIMEZONE = TIME_ZONE
+# Keep retrying the broker connection on startup (quiets a 6.0 deprecation warning).
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
