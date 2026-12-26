@@ -16,7 +16,7 @@ from pgvector.django import CosineDistance
 
 from .embeddings import embed_text
 from .llm import generate_json
-from .models import PolicyChunk
+from .models import Claim, PolicyChunk
 
 _PROMPT = """You are a careful refund/cancellation eligibility checker for the merchant "{merchant}".
 
@@ -66,4 +66,49 @@ def verify_claim(merchant: str, situation: str) -> dict:
 
     # Attach which clauses we retrieved, for transparency/debugging.
     verdict["retrieved"] = [c.content for c in clauses]
+    return verdict
+
+
+def _situation_for(claim: Claim) -> str:
+    """Turn a stored claim into a natural-language situation for the verifier,
+    when the caller didn't pass one explicitly."""
+    templates = {
+        Claim.ClaimType.PRICE_HIKE:
+            f"My subscription with {claim.merchant_name} was silently increased "
+            f"in price. Am I entitled to dispute it or get a refund?",
+        Claim.ClaimType.REFUND:
+            f"I am requesting a refund from {claim.merchant_name}.",
+        Claim.ClaimType.DUPLICATE:
+            f"I was charged twice by {claim.merchant_name} for the same thing "
+            f"and want the duplicate charge refunded.",
+        Claim.ClaimType.CANCELLATION:
+            f"I want to cancel my {claim.merchant_name} subscription and know "
+            f"what refund, if any, I am owed.",
+    }
+    return templates.get(claim.claim_type, f"A claim against {claim.merchant_name}.")
+
+
+def verify_and_advance(claim: Claim, situation: str = "") -> dict:
+    """Run the Policy Verifier on a DETECTED claim, record the cited clause,
+    and move the claim along the state machine based on the verdict:
+
+        eligible      -> POLICY_CHECKED -> PENDING_APPROVAL  (waits for a human)
+        not eligible  -> REJECTED
+
+    The state machine itself refuses any illegal jump, so this function can
+    never push a claim straight to SUBMITTED — the human gate always stands.
+    Returns the verdict dict. Reusable by the API and (later) LangGraph."""
+    situation = situation or _situation_for(claim)
+    verdict = verify_claim(claim.merchant_name, situation)
+
+    # Save the exact clause the AI relied on, so the UI can show "why".
+    claim.policy_citation = verdict.get("cited_clause") or ""
+    claim.save(update_fields=["policy_citation"])
+
+    if verdict.get("eligible"):
+        claim.transition_to(Claim.Status.POLICY_CHECKED)
+        claim.transition_to(Claim.Status.PENDING_APPROVAL)
+    else:
+        claim.transition_to(Claim.Status.REJECTED)
+
     return verdict

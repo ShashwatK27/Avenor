@@ -31,6 +31,7 @@ from .serializers import (
     SubscriptionSerializer,
     TransactionSerializer,
 )
+from .verifier import verify_and_advance
 
 
 class OwnedByUserMixin:
@@ -59,6 +60,26 @@ class TransactionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
 class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     queryset = Claim.objects.all()
     serializer_class = ClaimSerializer
+
+    # ---- The AI brain, as an HTTP endpoint ----
+
+    @action(detail=True, methods=["post"])
+    def verify(self, request, pk=None):
+        """POST /api/claims/<id>/verify/
+        Run the Policy Verifier (RAG + Gemini) on this claim. If the policy
+        supports it, the claim advances to PENDING_APPROVAL (waiting for the
+        human); otherwise it is REJECTED. The cited clause is saved on the
+        claim. An optional {"situation": "..."} in the body overrides the
+        auto-generated description of the claim."""
+        claim = self.get_object()
+        try:
+            verdict = verify_and_advance(claim, request.data.get("situation", ""))
+        except ValidationError as exc:
+            return Response(
+                {"error": exc.messages[0]},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"verdict": verdict, "claim": ClaimSerializer(claim).data})
 
     # ---- The Human-in-the-Loop gate, as HTTP endpoints ----
 
