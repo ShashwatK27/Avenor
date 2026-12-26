@@ -21,6 +21,9 @@ npm-debug.log*
 pgdata/
 mongodata/
 
+# --- Downloaded ML model cache ---
+.model_cache/
+
 # --- Editor / OS ---
 .DS_Store
 .idea/

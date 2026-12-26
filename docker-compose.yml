@@ -106,6 +106,9 @@ services:
       # container, and Django's auto-reloader restarts for you.
       # (This is a DEV convenience; production bakes code into the image.)
       - ./services/control-plane:/app
+      # Persist the downloaded embedding model so it isn't re-fetched
+      # every time the container is rebuilt/recreated.
+      - modelcache:/app/.model_cache
     depends_on:
       # Don't start Django until Postgres passes its healthcheck —
       # otherwise the first DB connection could race and fail.
@@ -118,3 +121,4 @@ volumes:
   pgdata:
   mongodata:
   redisdata:
+  modelcache:
