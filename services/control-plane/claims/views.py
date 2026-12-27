@@ -24,6 +24,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Claim, Subscription, Transaction
 from .mongo import get_db
@@ -122,6 +123,40 @@ class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         return Response(ClaimSerializer(claim).data)
+
+
+# =============================================================
+# Account registration: create a user and hand back JWT tokens so the
+# new account is signed in immediately. MACHINE-open (AllowAny) because a
+# brand-new visitor has no token yet.
+# =============================================================
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def register(request):
+    """POST /api/auth/register/  {username, password, email?}
+    Creates the user (if the name is free) and returns {access, refresh}."""
+    username = (request.data.get("username") or "").strip()
+    password = request.data.get("password") or ""
+    email = (request.data.get("email") or "").strip()
+
+    if not username or not password:
+        return Response({"error": "Username and password are required."},
+                        status=http_status.HTTP_400_BAD_REQUEST)
+    if len(password) < 8:
+        return Response({"error": "Password must be at least 8 characters."},
+                        status=http_status.HTTP_400_BAD_REQUEST)
+
+    User = get_user_model()
+    if User.objects.filter(username__iexact=username).exists():
+        return Response({"error": "That username is already taken."},
+                        status=http_status.HTTP_400_BAD_REQUEST)
+
+    user = User.objects.create_user(username=username, password=password, email=email)
+    refresh = RefreshToken.for_user(user)
+    return Response(
+        {"access": str(refresh.access_token), "refresh": str(refresh)},
+        status=http_status.HTTP_201_CREATED,
+    )
 
 
 # =============================================================

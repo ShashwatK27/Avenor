@@ -107,7 +107,10 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <p className="mt-5 text-center text-[12.5px]" style={{ color: "#5f6d78" }}>
+          <p className="mt-5 text-center text-[13px]" style={{ color: "#4c5a65" }}>
+            New here? <Link href="/signup" className="font-semibold underline-offset-2 hover:underline" style={{ color: "#164f7e" }}>Create an account</Link>
+          </p>
+          <p className="mt-2.5 text-center text-[12.5px]" style={{ color: "#5f6d78" }}>
             Local demo · try <b style={{ color: "#14202a" }}>demo</b> / <b style={{ color: "#14202a" }}>demo12345</b>
           </p>
         </div>

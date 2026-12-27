@@ -2,21 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import AvenorDashboard, { claimFromBackend, type Claim } from "@/components/ui/avenor-dashboard";
-import { approveClaim, fetchClaims, logout, rejectClaim, tokens, verifyClaim } from "@/lib/api";
+import AvenorDashboard, { claimFromBackend, subFromBackend, type Claim, type Sub } from "@/components/ui/avenor-dashboard";
+import { approveClaim, fetchClaims, fetchSubscriptions, logout, rejectClaim, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
   const [claims, setClaims] = useState<Claim[] | null>(null);
+  const [subs, setSubs] = useState<Sub[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [userName, setUserName] = useState("there");
   const alive = useRef(true);
 
   const load = useCallback(async () => {
     try {
-      const data = await fetchClaims();
+      const [claimData, subData] = await Promise.all([fetchClaims(), fetchSubscriptions().catch(() => [])]);
       if (!alive.current) return;
-      setClaims(data.map(claimFromBackend));
+      setClaims(claimData.map(claimFromBackend));
+      setSubs(subData.map(subFromBackend));
       setError(null);
     } catch (e) {
       if (!alive.current) return;
@@ -41,22 +43,28 @@ export default function DashboardPage() {
   }, [load, router]);
 
   const findBackendId = useCallback((id: string) => claims?.find((c) => c.id === id)?.backendId, [claims]);
+  // Optimistic: flip the row's status instantly, then let the API + poll confirm.
+  const optimistic = useCallback((id: string, status: Claim["status"]) => {
+    setClaims((cs) => cs?.map((c) => (c.id === id ? { ...c, status } : c)) ?? cs);
+  }, []);
 
   const onApprove = useCallback(async (id: string) => {
     const bid = findBackendId(id);
     if (bid == null) return;
+    optimistic(id, "SUBMITTED");
     try { await approveClaim(bid); } catch { /* polling will reconcile */ }
     load();
     // The executor files with the merchant right after; catch the resolution.
     window.setTimeout(load, 1500);
-  }, [findBackendId, load]);
+  }, [findBackendId, load, optimistic]);
 
   const onReject = useCallback(async (id: string) => {
     const bid = findBackendId(id);
     if (bid == null) return;
+    optimistic(id, "REJECTED");
     try { await rejectClaim(bid); } catch { /* ignore */ }
     load();
-  }, [findBackendId, load]);
+  }, [findBackendId, load, optimistic]);
 
   const onAdvance = useCallback(async (id: string) => {
     const bid = findBackendId(id);
@@ -84,6 +92,7 @@ export default function DashboardPage() {
     <AvenorDashboard
       userName={userName}
       claims={claims}
+      subscriptions={subs}
       onApprove={onApprove}
       onReject={onReject}
       onAdvance={onAdvance}

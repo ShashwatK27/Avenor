@@ -21,9 +21,13 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
 
+from claims.views import register
+
 urlpatterns = [
     path('admin/', admin.site.urls),
 
+    # Auth: create an account (returns {access, refresh}, signed in right away).
+    path('api/auth/register/', register, name='register'),
     # Auth: POST username+password here to get {access, refresh} tokens.
     path('api/auth/login/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     # POST a refresh token here to get a fresh access token.

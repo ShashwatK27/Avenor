@@ -64,6 +64,17 @@ export async function login(username: string, password: string): Promise<void> {
   tokens.set(data.access, data.refresh);
 }
 
+export async function register(username: string, password: string, email: string): Promise<void> {
+  const res = await fetch("/api/auth/register/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password, email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error ?? "Could not create your account.");
+  tokens.set(data.access, data.refresh);
+}
+
 export function logout() { tokens.clear(); }
 
 /* ── Backend claim shape (from ClaimSerializer) ───────────────────────── */
@@ -99,6 +110,23 @@ export async function rejectClaim(id: number): Promise<BackendClaim> {
   const res = await authFetch(`/api/claims/${id}/reject/`, { method: "POST" });
   if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? "Reject failed.");
   return res.json();
+}
+
+/* ── Subscriptions (from SubscriptionSerializer) ──────────────────────── */
+export interface BackendSubscription {
+  id: number;
+  merchant_name: string;
+  current_amount: string;
+  billing_cycle: "WEEKLY" | "MONTHLY" | "YEARLY";
+  status: "ACTIVE" | "PAUSED" | "CANCELLED";
+  created_at: string;
+}
+
+export async function fetchSubscriptions(): Promise<BackendSubscription[]> {
+  const res = await authFetch("/api/subscriptions/");
+  if (!res.ok) throw new ApiError(res.status, "Could not load subscriptions.");
+  const data: Paginated<BackendSubscription> | BackendSubscription[] = await res.json();
+  return Array.isArray(data) ? data : data.results;
 }
 
 export async function verifyClaim(id: number, situation = ""): Promise<void> {

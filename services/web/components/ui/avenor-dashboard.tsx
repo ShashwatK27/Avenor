@@ -45,10 +45,12 @@ import {
   Info,
   LayoutGrid,
   Moon,
+  Radar,
   ReceiptText,
   Search,
   Settings,
   ShieldCheck,
+  Wallet,
   Sun,
   TriangleAlert,
   X,
@@ -74,6 +76,8 @@ export interface AvenorDashboardProps {
   onReject?: (id: string) => void;
   onAdvance?: (id: string) => void;
   onLogout?: () => void;
+  /** Live subscriptions from the backend. When omitted, a demo seed is used. */
+  subscriptions?: Sub[];
 }
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -272,6 +276,58 @@ export function claimFromBackend(b: BackendClaim): Claim {
     id: `CLM-${String(b.id).padStart(4, "0")}`, backendId: b.id, merchant: b.merchant_name,
     type: b.claim_type, hue: hueFor(b.merchant_name), amount, status: b.status,
     detected, citation: b.policy_citation, detail, history,
+  };
+}
+
+/* ── Subscriptions ────────────────────────────────────────────────────── */
+type SubCycle = "WEEKLY" | "MONTHLY" | "YEARLY";
+type SubStatus = "ACTIVE" | "PAUSED" | "CANCELLED";
+export interface Sub { id: string; merchant: string; hue: number; amount: number; cycle: SubCycle; status: SubStatus }
+const CYCLE_LABEL: Record<SubCycle, string> = { WEEKLY: "/ week", MONTHLY: "/ month", YEARLY: "/ year" };
+const SUB_STATUS_LABEL: Record<SubStatus, string> = { ACTIVE: "Watching", PAUSED: "Paused", CANCELLED: "Cancelled" };
+const SUB_STATUS_DOT: Record<SubStatus, string> = { ACTIVE: "var(--cb-up)", PAUSED: "var(--cb-warn)", CANCELLED: "var(--cb-faint)" };
+export function subFromBackend(b: { id: number; merchant_name: string; current_amount: string; billing_cycle: SubCycle; status: SubStatus }): Sub {
+  return { id: `SUB-${b.id}`, merchant: b.merchant_name, hue: hueFor(b.merchant_name), amount: parseFloat(b.current_amount) || 0, cycle: b.billing_cycle, status: b.status };
+}
+const SEED_SUBS: Sub[] = [
+  { id: "s1", merchant: "Netflix", hue: hueFor("Netflix"), amount: 18.49, cycle: "MONTHLY", status: "ACTIVE" },
+  { id: "s2", merchant: "Spotify", hue: hueFor("Spotify"), amount: 11.99, cycle: "MONTHLY", status: "ACTIVE" },
+  { id: "s3", merchant: "Adobe", hue: hueFor("Adobe"), amount: 59.99, cycle: "MONTHLY", status: "ACTIVE" },
+  { id: "s4", merchant: "Amazon Prime", hue: hueFor("Amazon Prime"), amount: 139, cycle: "YEARLY", status: "ACTIVE" },
+  { id: "s5", merchant: "Disney+", hue: hueFor("Disney+"), amount: 13.99, cycle: "MONTHLY", status: "ACTIVE" },
+  { id: "s6", merchant: "NordVPN", hue: hueFor("NordVPN"), amount: 4.99, cycle: "MONTHLY", status: "PAUSED" },
+  { id: "s7", merchant: "Audible", hue: hueFor("Audible"), amount: 14.95, cycle: "MONTHLY", status: "CANCELLED" },
+];
+const monthly = (s: Sub) => s.cycle === "YEARLY" ? s.amount / 12 : s.cycle === "WEEKLY" ? s.amount * 4.33 : s.amount;
+
+/* Live KPI figures computed straight from the claims (+ watched-sub count).
+   Scope maps: Subscriptions = price-hike/cancellation, Refunds = refund/duplicate. */
+interface LiveKpi { saved: number; recovered: number; subs: number; success: number; score: number; captions: [string, string, string, string]; note: [string, string] }
+function liveKpis(claims: Claim[], subsCount: number, scope: Scope): LiveKpi {
+  const inScope = claims.filter((c) =>
+    scope === "all" ? true :
+    scope === "online" ? (c.type === "PRICE_HIKE" || c.type === "CANCELLATION") :
+    (c.type === "REFUND" || c.type === "DUPLICATE"));
+  const resolved = inScope.filter((c) => c.status === "RESOLVED");
+  const rejected = inScope.filter((c) => c.status === "REJECTED");
+  const pending = inScope.filter((c) => c.status === "PENDING_APPROVAL");
+  const refundsResolved = resolved.filter((c) => c.type === "REFUND" || c.type === "DUPLICATE");
+  const decided = resolved.length + rejected.length;
+  const saved = resolved.reduce((s, c) => s + c.amount, 0);
+  const recovered = refundsResolved.reduce((s, c) => s + c.amount, 0);
+  const success = decided ? resolved.length / decided : 0;
+  const score = Math.round(success * 100);
+  return {
+    saved, recovered, subs: subsCount, success, score,
+    captions: [
+      `${resolved.length} claim${resolved.length === 1 ? "" : "s"} resolved`,
+      recovered > 0 ? `across ${refundsResolved.length} refund${refundsResolved.length === 1 ? "" : "s"}` : "no refunds yet",
+      "being watched",
+      decided ? `${resolved.length} approved · ${rejected.length} rejected` : "no decisions yet",
+    ],
+    note: pending.length
+      ? ["Needs your attention", `${pending.length} claim${pending.length === 1 ? "" : "s"} ${pending.length === 1 ? "is" : "are"} waiting for your approval. Open the claims tab to review.`]
+      : ["All caught up", "Nothing is waiting on you. Avenor keeps watching and will surface the next claim here."],
   };
 }
 
@@ -688,8 +744,8 @@ function useSize<T extends HTMLElement>() {
   return [ref, size] as const;
 }
 
-function KpiTile({ i, tone, label, tip, value, format, delta, points, more, onMore, children }: {
-  i: number; tone: "sky" | "mint" | "lemon" | "coral"; label: string; tip: string; value: number; format: (n: number) => string; delta: number; points?: boolean; more: string; onMore: () => void; children: ReactNode;
+function KpiTile({ i, tone, label, tip, value, format, delta, points, caption, more, onMore, children }: {
+  i: number; tone: "sky" | "mint" | "lemon" | "coral"; label: string; tip: string; value: number; format: (n: number) => string; delta: number; points?: boolean; caption?: string; more: string; onMore: () => void; children: ReactNode;
 }) {
   return (
     <motion.article
@@ -705,7 +761,9 @@ function KpiTile({ i, tone, label, tip, value, format, delta, points, more, onMo
           <p className="whitespace-nowrap text-[26px] font-semibold leading-[1.1] tracking-[-0.025em] max-sm:text-[22px]">
             <Count value={value} format={format} duration={1.3} delay={0.45} />
           </p>
-          <p className="cb-faint flex flex-wrap items-center gap-1.5 text-[12.5px]"><Delta v={delta} points={points} /><span className="max-sm:hidden">vs last month</span></p>
+          {caption !== undefined
+            ? <p className="cb-faint text-[12.5px]">{caption}</p>
+            : <p className="cb-faint flex flex-wrap items-center gap-1.5 text-[12.5px]"><Delta v={delta} points={points} /><span className="max-sm:hidden">vs last month</span></p>}
         </div>
         <div className="flex h-11 w-[84px] flex-none items-end justify-end max-sm:hidden" aria-hidden="true">{children}</div>
       </div>
@@ -796,7 +854,7 @@ const TICK_LINES = Array.from({ length: TICKS }, (_, i) => {
   return { x1: 120 + r1 * Math.cos(a), y1: 125 - r1 * Math.sin(a), x2: 120 + r2 * Math.cos(a), y2: 125 - r2 * Math.sin(a) };
 });
 
-function Gauge({ score, scoreD }: { score: number; scoreD: number }) {
+function Gauge({ score, scoreD, showDelta = true }: { score: number; scoreD: number; showDelta?: boolean }) {
   const id = useId().replace(/:/g, "");
   const reduce = useReducedMotion();
   const v = useMotionValue(0);
@@ -839,7 +897,7 @@ function Gauge({ score, scoreD }: { score: number; scoreD: number }) {
       <div className="absolute inset-x-0 bottom-0 grid justify-items-center gap-0.5">
         <p className="flex items-center gap-1.5">
           <motion.b className="text-[34px] font-semibold leading-none tracking-[-0.035em]">{txt}</motion.b>
-          <span className={`cb-delta ${scoreD < 0 ? "is-down" : ""}`}><ArrowUp size={12} strokeWidth={2.4} aria-hidden="true" />{scoreD >= 0 ? "+" : "−"}{Math.abs(scoreD)}</span>
+          {showDelta && <span className={`cb-delta ${scoreD < 0 ? "is-down" : ""}`}><ArrowUp size={12} strokeWidth={2.4} aria-hidden="true" />{scoreD >= 0 ? "+" : "−"}{Math.abs(scoreD)}</span>}
         </p>
         <small className="cb-faint text-xs">of 100 points</small>
       </div>
@@ -1077,8 +1135,8 @@ function Heatmap({ scope }: { scope: Scope }) {
 }
 
 const GAP = 1.4;
-function Donut({ scope }: { scope: Scope }) {
-  const v = detectionSplit(scope);
+function Donut({ scope, live }: { scope: Scope; live?: { total: number; delta: number; label: string; parts: Split[] } }) {
+  const v = live ?? detectionSplit(scope);
   const [focus, setFocus] = useState(-1);
   const first = useRef(true);
   useEffect(() => { first.current = false; }, []);
@@ -1144,18 +1202,34 @@ function Donut({ scope }: { scope: Scope }) {
   );
 }
 
-function DashboardView({ brandName, onGo, toast }: { brandName: string; onGo: (v: View) => void; toast: (t: string) => void }) {
+const scopeType = (c: Claim, scope: Scope) =>
+  scope === "all" ? true :
+  scope === "online" ? (c.type === "PRICE_HIKE" || c.type === "CANCELLATION") :
+  (c.type === "REFUND" || c.type === "DUPLICATE");
+
+function DashboardView({ brandName, onGo, toast, liveClaims, subsCount }: { brandName: string; onGo: (v: View) => void; toast: (t: string) => void; liveClaims?: Claim[]; subsCount?: number }) {
   const [scope, setScope] = useState<Scope>("all");
   const [exported, setExported] = useState(false);
+  const live = liveClaims !== undefined;
+  const lk = live ? liveKpis(liveClaims, subsCount ?? 0, scope) : null;
   const k = KPI[scope];
   const r = revenue(scope, "cur");
-  const rec = (r[MONTH] ?? 0) * 1000, prevRec = (r[MONTH - 1] ?? 1) * 1000;
   const last3 = [r[MONTH - 2] ?? 0, r[MONTH - 1] ?? 0, r[MONTH] ?? 0];
+  // Live "claims by type" split for the donut.
+  const liveSplit = live ? (() => {
+    const inScope = liveClaims.filter((c) => scopeType(c, scope));
+    const defs: [ClaimType, string][] = [["PRICE_HIKE", "Price hikes"], ["REFUND", "Refunds"], ["DUPLICATE", "Duplicate charges"], ["CANCELLATION", "Cancellations"]];
+    const parts = defs.map(([t, label]) => ({ label, value: inScope.filter((c) => c.type === t).length })).filter((p) => p.value > 0);
+    const total = parts.reduce((s, p) => s + p.value, 0);
+    return { total, delta: 0, label: "Claims by type", parts: parts.length ? parts : [{ label: "No claims yet", value: 1 }] };
+  })() : undefined;
   const doExport = () => {
     const label = { all: "everything", online: "subscriptions", store: "refunds" }[scope];
+    const saved = live ? lk!.saved : k.saved, recovered = live ? lk!.recovered : k.recovered;
+    const subs = live ? lk!.subs : k.subs, success = live ? lk!.success : k.success, score = live ? lk!.score : k.score;
     const rows: (string | number)[][] = [
       [brandName, `Dashboard export (${label})`], [],
-      ["Key figure", "Value"], ["Saved this year", k.saved], ["Refunds recovered", k.recovered], ["Active subscriptions", k.subs], ["Success rate", pct(k.success, 0)], ["Recovery score", k.score], [],
+      ["Key figure", "Value"], ["Saved this year", Math.round(saved)], ["Refunds recovered", Math.round(recovered)], ["Active subscriptions", subs], ["Success rate", pct(success, 0)], ["Recovery score", score], [],
       ["Month", `Recovered ${YEAR} (USD)`], ...MONTHS.map((m, i) => [m + (i > MONTH ? " (projected)" : ""), Math.round((r[i] ?? 0) * 1000)]),
     ];
     const csv = rows.map((row) => row.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(",")).join("\n");
@@ -1190,28 +1264,28 @@ function DashboardView({ brandName, onGo, toast }: { brandName: string; onGo: (v
       <div className="@container" role="tabpanel" aria-label={SCOPES.find((s) => s.id === scope)?.label}>
         <div className="grid grid-cols-12 gap-4 max-sm:gap-3">
           <section aria-label="Key figures" className="col-span-12 grid grid-cols-2 gap-4 max-sm:gap-2.5 @[760px]:grid-cols-4">
-            <KpiTile i={0} tone="sky" label="Saved this year" tip="Money kept in your pocket: refunds recovered plus cancelled subscriptions you no longer pay." value={k.saved} format={money} delta={k.savedD} more="See claims" onMore={() => onGo("claims")}>
+            <KpiTile i={0} tone="sky" label="Saved this year" tip="Money kept in your pocket: refunds recovered plus cancelled subscriptions you no longer pay." value={live ? lk!.saved : k.saved} format={money} delta={k.savedD} caption={live ? lk!.captions[0] : undefined} more="See claims" onMore={() => onGo("claims")}>
               <MiniBars values={last3} delay={0.45} />
             </KpiTile>
-            <KpiTile i={1} tone="mint" label="Refunds recovered" tip="Cash refunded back to you from merchants this month." value={k.recovered} format={money} delta={k.recoveredD} more="See claims" onMore={() => onGo("claims")}>
+            <KpiTile i={1} tone="mint" label="Refunds recovered" tip="Cash refunded back to you from merchants this month." value={live ? lk!.recovered : k.recovered} format={money} delta={k.recoveredD} caption={live ? lk!.captions[1] : undefined} more="See claims" onMore={() => onGo("claims")}>
               <Spark scope={scope} delay={0.45} />
             </KpiTile>
-            <KpiTile i={2} tone="lemon" label="Active subscriptions" tip="Subscriptions Avenor is watching for silent price hikes." value={k.subs} format={num} delta={k.subsD} more="See claims" onMore={() => onGo("claims")}>
-              <MiniRing share={Math.min(1, k.subs / SUBS_TARGET[scope])} delay={0.45} />
+            <KpiTile i={2} tone="lemon" label="Active subscriptions" tip="Subscriptions Avenor is watching for silent price hikes." value={live ? lk!.subs : k.subs} format={num} delta={k.subsD} caption={live ? lk!.captions[2] : undefined} more={live ? "See subscriptions" : "See claims"} onMore={() => onGo(live ? "subscriptions" : "claims")}>
+              <MiniRing share={Math.min(1, (live ? lk!.subs : k.subs) / SUBS_TARGET[scope])} delay={0.45} />
             </KpiTile>
-            <KpiTile i={3} tone="coral" label="Success rate" tip="Share of filed claims that merchants approved." value={k.success} format={(n) => pct(n, 0)} delta={k.successD} points more="See claims" onMore={() => onGo("claims")}>
+            <KpiTile i={3} tone="coral" label="Success rate" tip="Share of filed claims that merchants approved." value={live ? lk!.success : k.success} format={(n) => pct(n, 0)} delta={k.successD} points caption={live ? lk!.captions[3] : undefined} more="See claims" onMore={() => onGo("claims")}>
               <Equaliser values={EQ[scope]} delay={0.45} />
             </KpiTile>
           </section>
 
           <Land i={1} className="cb-ocean col-span-12 flex flex-col p-5 max-sm:p-4 @[700px]:grid @[700px]:grid-cols-2 @[700px]:items-center @[700px]:gap-x-6 @[1100px]:col-span-4 @[1100px]:flex" label="Recovery score">
             <header className="mb-3.5 flex min-h-8 items-center @[700px]:col-span-2"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Recovery score <InfoDot text="A score out of 100 from how much Avenor caught, filed and recovered versus what slipped through." /></h2></header>
-            <Gauge score={k.score} scoreD={k.scoreD} />
+            <Gauge score={live ? lk!.score : k.score} scoreD={k.scoreD} showDelta={!live} />
             <div className="flex flex-col @[1100px]:contents">
               <AnimatePresence mode="wait" initial={false}>
-                <motion.div key={k.note[0]} className="mt-4 grid gap-1" aria-live="polite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: { duration: 0.2 } }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
-                  <h3 className="text-sm font-semibold">{k.note[0]}</h3>
-                  <p className="cb-muted text-[12.5px]">{k.note[1]}</p>
+                <motion.div key={(live ? lk!.note : k.note)[0]} className="mt-4 grid gap-1" aria-live="polite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: { duration: 0.2 } }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
+                  <h3 className="text-sm font-semibold">{(live ? lk!.note : k.note)[0]}</h3>
+                  <p className="cb-muted text-[12.5px]">{(live ? lk!.note : k.note)[1]}</p>
                 </motion.div>
               </AnimatePresence>
               <button type="button" onClick={() => onGo("claims")} className="mt-auto inline-flex items-center gap-1.5 self-start pt-3.5 text-[12.5px] font-semibold underline decoration-[var(--cb-line-2)] underline-offset-[3px] hover:decoration-current">
@@ -1228,8 +1302,8 @@ function DashboardView({ brandName, onGo, toast }: { brandName: string; onGo: (v
             <Heatmap scope={scope} />
           </Land>
 
-          <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label="Detections by type">
-            <Donut scope={scope} />
+          <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label={live ? "Claims by type" : "Detections by type"}>
+            <Donut scope={scope} live={liveSplit} />
           </Land>
         </div>
       </div>
@@ -1366,10 +1440,18 @@ function ClaimsView({ claims, onOpen }: { claims: Claim[]; onOpen: (id: string) 
             </tbody>
           </table>
           {!shown.length && (
-            <div className="cb-muted grid place-items-center gap-1.5 px-4 py-14 text-center">
-              <b className="font-semibold text-[var(--cb-text)]">No claims here</b>
-              <span>Try another status or clear the search.</span>
-            </div>
+            claims.length === 0 ? (
+              <div className="grid place-items-center gap-2.5 px-4 py-16 text-center">
+                <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]"><Radar size={26} aria-hidden="true" /></span>
+                <b className="text-[16px] font-semibold">Avenor is on watch</b>
+                <p className="cb-muted max-w-[22rem] text-[13.5px] leading-[1.5]">No claims yet. As soon as a price hike, forgotten trial or refundable charge turns up, it&apos;ll appear here for you to approve.</p>
+              </div>
+            ) : (
+              <div className="cb-muted grid place-items-center gap-1.5 px-4 py-14 text-center">
+                <b className="font-semibold text-[var(--cb-text)]">No claims here</b>
+                <span>Try another status or clear the search.</span>
+              </div>
+            )
           )}
         </div>
       </Land>
@@ -1522,15 +1604,97 @@ function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim:
   );
 }
 
-type View = "dashboard" | "claims" | "settings";
+/* =========================================================================
+   Subscriptions view
+   ========================================================================= */
+function SubscriptionsView({ subs }: { subs: Sub[] }) {
+  const [q, setQ] = useState("");
+  const active = subs.filter((s) => s.status === "ACTIVE");
+  const monthlyTotal = active.reduce((s, x) => s + monthly(x), 0);
+  const shown = subs.filter((s) => !q.trim() || s.merchant.toLowerCase().includes(q.trim().toLowerCase()));
+  const stats = [
+    { label: "Watching", value: active.length, f: num, meta: "subscriptions monitored" },
+    { label: "Monthly outlay", value: monthlyTotal, f: money2, meta: "across active plans" },
+    { label: "Yearly outlay", value: monthlyTotal * 12, f: money, meta: "what they cost you a year" },
+  ];
+  return (
+    <div className="flex flex-col gap-4">
+      <section aria-label="Subscription figures" className="grid grid-cols-2 gap-4 max-sm:gap-2.5 sm:grid-cols-3">
+        {stats.map((s, i) => (
+          <motion.div
+            key={s.label}
+            className={`${i === 0 ? "cb-tile cb-mint" : "cb-pane"} grid min-w-0 content-start gap-1.5 rounded-[22px] px-5 py-[18px] max-sm:p-4`}
+            initial={{ opacity: 0, y: 26, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.9, ease: EXPO, delay: 0.1 + i * 0.07 }}
+          >
+            <p className="cb-muted text-[12.5px] font-semibold">{s.label}</p>
+            <p className="text-[26px] font-semibold leading-[1.1] tracking-[-0.025em] max-sm:text-[22px]"><Count value={s.value} format={s.f} duration={1.1} delay={0.3} /></p>
+            <p className="cb-faint truncate text-[12.5px]">{s.meta}</p>
+          </motion.div>
+        ))}
+      </section>
+
+      <motion.label className="relative max-w-[320px]" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.3 }}>
+        <span className="sr-only">Search subscriptions</span>
+        <Search size={16} className="cb-faint pointer-events-none absolute left-[13px] top-1/2 -translate-y-1/2" aria-hidden="true" />
+        <input className="cb-input rounded-full pl-9 max-md:text-base" placeholder="Search merchant" value={q} onChange={(e) => setQ(e.target.value)} />
+      </motion.label>
+
+      <Land i={2} className="cb-pane overflow-hidden" label="Subscriptions">
+        <div className="cb-scroll overflow-x-auto">
+          <table className="w-full border-collapse text-[13.5px]">
+            <thead>
+              <tr className="cb-muted bg-[var(--cb-surface-2)] text-left text-xs">
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-5 pr-3.5 font-semibold max-sm:pl-4">Merchant</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 text-right font-semibold">Price</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold max-sm:hidden">Per month</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-3.5 pr-5 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody key={q}>
+              {shown.map((s, i) => (
+                <motion.tr key={s.id} className="border-b border-[var(--cb-line)] last:border-b-0" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1], delay: Math.min(i, 10) * 0.035 + 0.1 }}>
+                  <td className="h-[52px] whitespace-nowrap py-1.5 pl-5 pr-3.5 max-sm:pl-4">
+                    <span className="flex items-center gap-2.5">
+                      <span className="cb-thumb h-8 w-8 rounded-[10px] text-[12px]" style={{ ["--h" as string]: String(s.hue) } as CSSProperties} aria-hidden="true">{initialsOf(s.merchant)}</span>
+                      <b className="font-semibold">{s.merchant}</b>
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-3.5 py-1.5 text-right font-semibold">{money2(s.amount)}<span className="cb-faint font-normal"> {CYCLE_LABEL[s.cycle]}</span></td>
+                  <td className="cb-muted whitespace-nowrap px-3.5 py-1.5 max-sm:hidden">{money2(monthly(s))}</td>
+                  <td className="whitespace-nowrap py-1.5 pl-3.5 pr-5">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium">
+                      <span className="h-2 w-2 rounded-full" style={{ background: SUB_STATUS_DOT[s.status] }} aria-hidden="true" />{SUB_STATUS_LABEL[s.status]}
+                    </span>
+                  </td>
+                </motion.tr>
+              ))}
+            </tbody>
+          </table>
+          {!shown.length && (
+            <div className="grid place-items-center gap-2.5 px-4 py-16 text-center">
+              <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]"><Wallet size={26} aria-hidden="true" /></span>
+              <b className="text-[16px] font-semibold">{subs.length ? "No matches" : "No subscriptions yet"}</b>
+              <p className="cb-muted max-w-[22rem] text-[13.5px] leading-[1.5]">{subs.length ? "Try a different merchant name." : "Connect a bank or inbox feed and Avenor will start watching your subscriptions for silent price hikes."}</p>
+            </div>
+          )}
+        </div>
+      </Land>
+    </div>
+  );
+}
+
+type View = "dashboard" | "claims" | "subscriptions" | "settings";
 
 interface NavItem { id: View; label: string; icon: LucideIcon }
 const PAGES: Record<View, NavItem> = {
   dashboard: { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   claims: { id: "claims", label: "Claims", icon: ReceiptText },
+  subscriptions: { id: "subscriptions", label: "Subscriptions", icon: Wallet },
   settings: { id: "settings", label: "Settings", icon: Settings },
 };
-const TITLES: Record<View, string> = { dashboard: "Dashboard", claims: "Claims", settings: "Settings" };
+const TITLES: Record<View, string> = { dashboard: "Dashboard", claims: "Claims", subscriptions: "Subscriptions", settings: "Settings" };
 
 export default function AvenorDashboard({
   brandName: brandProp = "Avenor",
@@ -1543,8 +1707,11 @@ export default function AvenorDashboard({
   onReject,
   onAdvance,
   onLogout,
+  subscriptions: subsProp,
 }: AvenorDashboardProps) {
   const controlled = claimsProp !== undefined;
+  const subs = subsProp ?? SEED_SUBS;
+  const watchedCount = subs.filter((s) => s.status === "ACTIVE").length;
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<AvenorTheme>(themeProp);
@@ -1558,7 +1725,7 @@ export default function AvenorDashboard({
   const [bell, setBell] = useState(false);
   const [unread, setUnread] = useState<Set<string>>(() => new Set(["n1", "n2", "n3"]));
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
-  const [live, setLive] = useState(controlled ? claimsProp.length : 38);
+  const [live, setLive] = useState(controlled ? watchedCount : 38);
 
   const team: Member[] = useMemo(() => [
     { initials: initialsOf(userName) || "AM", name: userName, hue: 206 },
@@ -1567,13 +1734,13 @@ export default function AvenorDashboard({
   ], [userName]);
 
   useEffect(() => {
-    // Live mode: the "watched" counter simply reflects how many claims exist.
-    if (controlled) { setLive(claimsProp.length); return; }
+    // Live mode: the "watched" counter reflects active subscriptions.
+    if (controlled) { setLive(watchedCount); return; }
     let seed = 172;
     const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     const t = window.setInterval(() => setLive((n) => Math.max(34, Math.min(44, n + Math.round((rand() - 0.5) * 2)))), 3200);
     return () => window.clearInterval(t);
-  }, [controlled, claimsProp]);
+  }, [controlled, watchedCount]);
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -1595,18 +1762,18 @@ export default function AvenorDashboard({
   }, [toast]);
 
   const approve = (id: string) => {
-    if (controlled) { onApprove?.(id); setOpenClaim(null); return; }
+    if (controlled) { toast("Approved — filing with the merchant…"); onApprove?.(id); setOpenClaim(null); return; }
     // Demo: mirror the backend — approve -> SUBMITTED, then executor resolves it.
     setStatus(id, "SUBMITTED", "You", "Approved — filing with the merchant…");
     window.setTimeout(() => setStatus(id, "RESOLVED", "Merchant", "Resolved — the merchant accepted the claim."), 1400);
     setOpenClaim(null);
   };
   const reject = (id: string) => {
-    if (controlled) { onReject?.(id); setOpenClaim(null); return; }
+    if (controlled) { toast("Claim rejected."); onReject?.(id); setOpenClaim(null); return; }
     setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null);
   };
   const advance = (id: string) => {
-    if (controlled) { onAdvance?.(id); return; }
+    if (controlled) { toast("Running the policy check…"); onAdvance?.(id); return; }
     const c = localClaims.find((x) => x.id === id);
     if (!c) return;
     const next = FLOW[FLOW.indexOf(c.status) + 1];
@@ -1627,7 +1794,7 @@ export default function AvenorDashboard({
   const me = team[0];
   const unreadN = unread.size;
 
-  const TABS: View[] = ["dashboard", "claims", "settings"];
+  const TABS: View[] = ["dashboard", "claims", "subscriptions", "settings"];
   const curTab = TABS.includes(view) ? view : null;
   const tabItems: PillItem<View>[] = TABS.map((id) => ({ id, label: PAGES[id].label, count: id === "claims" ? pendingN : undefined }));
 
@@ -1657,6 +1824,7 @@ export default function AvenorDashboard({
                 <ReceiptText size={18} aria-hidden="true" />
                 {pendingN > 0 && <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{pendingN}</span>}
               </button>
+              <button type="button" onClick={() => go("subscriptions")} aria-current={view === "subscriptions" ? "page" : undefined} aria-label="Subscriptions" className="cb-dock-btn"><Wallet size={18} aria-hidden="true" /><span className="cb-tipr">Subscriptions</span></button>
               <button type="button" onClick={() => go("settings")} aria-current={view === "settings" ? "page" : undefined} aria-label="Settings" className="cb-dock-btn"><Settings size={18} aria-hidden="true" /></button>
               <span className="mx-1 my-2.5 w-px bg-white/15 lg:mx-2.5 lg:my-1 lg:h-px lg:w-auto" aria-hidden="true" />
               <button type="button" onClick={() => setBell((b) => !b)} aria-label="Notifications" aria-expanded={bell} aria-haspopup="dialog" className="cb-dock-btn">
@@ -1746,8 +1914,9 @@ export default function AvenorDashboard({
 
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={view} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
-                {view === "dashboard" && <DashboardView brandName={brandName} onGo={go} toast={toast} />}
+                {view === "dashboard" && <DashboardView brandName={brandName} onGo={go} toast={toast} liveClaims={controlled ? claims : undefined} subsCount={watchedCount} />}
                 {view === "claims" && <ClaimsView claims={claims} onOpen={setOpenClaim} />}
+                {view === "subscriptions" && <SubscriptionsView subs={subs} />}
                 {view === "settings" && (
                   <div className="cb-pane grid place-items-center gap-2 p-16 text-center">
                     <h2 className="text-lg font-semibold">Settings</h2>
