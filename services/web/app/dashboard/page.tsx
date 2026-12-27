@@ -1,5 +1,5 @@
-import CorbelDashboard from "@/components/ui/corbel-sales-dashboard";
+import AvenorDashboard from "@/components/ui/avenor-dashboard";
 
 export default function DashboardPage() {
-  return <CorbelDashboard />;
+  return <AvenorDashboard />;
 }

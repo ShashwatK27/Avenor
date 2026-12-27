@@ -1,11 +1,15 @@
 "use client";
 /**
- * Corbel — Sales Analytics Dashboard, a free piece by Code and Chill.
- * Full Corbel app, every page: https://codeandchill.store/templates/corbel?utm_source=21st&utm_medium=code
+ * Avenor — dashboard.
  *
- * NOTE (Avenor): used as the base for the Avenor dashboard. The only change from
- * the original paste is fixing two newline escapes in the CSV export that the
- * clipboard had turned into real line breaks (a syntax error).
+ * Built on the Corbel sales-dashboard design system by Code and Chill
+ * (https://codeandchill.store/templates/corbel), re-themed and re-contented
+ * for Avenor: subscriptions watched, price-hike / refund detection, and the
+ * human-in-the-loop claim flow (Detected -> Policy checked -> Pending approval
+ * -> Submitted -> Resolved) that mirrors the Django backend.
+ *
+ * The shared visual system + chart engines are Corbel's; the domain (claims,
+ * merchants, policy citations, Approve/Reject) is Avenor's.
  */
 
 import {
@@ -18,10 +22,8 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type CSSProperties,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import {
   AnimatePresence,
@@ -37,49 +39,30 @@ import {
   ArrowRight,
   ArrowUp,
   Bell,
-  ChartColumn,
   Check,
-  ChevronDown,
-  CircleHelp,
   Clock,
   Download,
-  Globe,
   Info,
-  Kanban,
   LayoutGrid,
-  Lock,
-  Mail,
-  MessageSquare,
-  MessageSquareHeart,
   Moon,
-  MoreHorizontal,
-  Package,
-  Plug,
-  Plus,
+  ReceiptText,
   Search,
   Settings,
-  ShoppingCart,
-  Store,
+  ShieldCheck,
   Sun,
   TriangleAlert,
-  Users,
   X,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 
-/* =========================================================================
-   Corbel: a sales dashboard for a shop that sells online and in store.
-   ========================================================================= */
+export type AvenorPalette = "mono" | "pastel" | "ocean" | "sage";
+export type AvenorTheme = "light" | "dark";
 
-export type CorbelPalette = "mono" | "pastel" | "ocean" | "sage";
-export type CorbelTheme = "light" | "dark";
-
-export interface CorbelDashboardProps {
-  storeName?: string;
-  ownerName?: string;
-  palette?: CorbelPalette;
-  theme?: CorbelTheme;
+export interface AvenorDashboardProps {
+  brandName?: string;
+  userName?: string;
+  palette?: AvenorPalette;
+  theme?: AvenorTheme;
   className?: string;
 }
 
@@ -102,23 +85,25 @@ function relTime(min: number) {
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
+/* ── scope: all money / from subscriptions / from refunds ─────────────── */
 type Scope = "all" | "online" | "store";
 const SCOPES: { id: Scope; label: string }[] = [
-  { id: "all", label: "Overview" },
-  { id: "online", label: "Online" },
-  { id: "store", label: "In store" },
+  { id: "all", label: "Everything" },
+  { id: "online", label: "Subscriptions" },
+  { id: "store", label: "Refunds" },
 ];
 const YEAR = 2026;
 const MONTH = 9;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/* monthly money recovered ($k), by source */
 const REV: Record<"online" | "store", Record<"cur" | "prev", number[]>> = {
   online: {
-    cur: [11.2, 13.4, 16.8, 14.1, 18.9, 25.4, 21.7, 19.6, 23.8, 26.1, 27.5, 31.2],
-    prev: [8.4, 9.9, 12.1, 11.6, 14.2, 18.8, 16.4, 15.1, 17.9, 18.6, 21.3, 26.8],
+    cur: [1.1, 1.3, 1.7, 1.4, 1.9, 2.5, 2.2, 2.0, 2.4, 2.6, 2.8, 3.1],
+    prev: [0.8, 1.0, 1.2, 1.2, 1.4, 1.9, 1.6, 1.5, 1.8, 1.9, 2.1, 2.7],
   },
   store: {
-    cur: [7.6, 8.1, 9.4, 9.9, 10.2, 13.1, 12.6, 11.8, 12.9, 13.4, 14.8, 18.6],
-    prev: [6.9, 7.2, 8.8, 8.1, 9.6, 11.4, 10.9, 10.3, 11.2, 11.9, 13.6, 17.4],
+    cur: [0.8, 0.8, 0.9, 1.0, 1.0, 1.3, 1.3, 1.2, 1.3, 1.3, 1.5, 1.9],
+    prev: [0.7, 0.7, 0.9, 0.8, 1.0, 1.1, 1.1, 1.0, 1.1, 1.2, 1.4, 1.7],
   },
 };
 function revenue(scope: Scope, year: "cur" | "prev"): number[] {
@@ -126,43 +111,45 @@ function revenue(scope: Scope, year: "cur" | "prev"): number[] {
   return REV.online[year].map((v, i) => +(v + (REV.store[year][i] ?? 0)).toFixed(1));
 }
 function axisMax(s: Scope) {
-  const top = Math.max(...revenue(s, "cur"), ...revenue(s, "prev")) * 1.04;
-  const step = [5, 10, 15, 20, 25, 30].find((st) => st * 4 >= top) ?? 30;
+  const top = Math.max(...revenue(s, "cur"), ...revenue(s, "prev")) * 1.08;
+  const step = [1, 2, 3, 4, 5].find((st) => st * 4 >= top) ?? 5;
   return step * 4;
 }
-const AOV: Record<Scope, number> = { all: 71, online: 64, store: 86 };
+/* avg refund per claim, used to turn money into a claim count in the tooltip */
+const AOV: Record<Scope, number> = { all: 82, online: 71, store: 104 };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAYPARTS = ["12 AM – 8 AM", "8 AM – 12 PM", "12 PM – 4 PM", "4 PM – 12 AM"];
 const DAYPART_SHORT = ["12–8a", "8a–12p", "12–4p", "4p–12a"];
+/* detections by day-part and weekday */
 const HEAT: Record<"online" | "store", number[][]> = {
   online: [
-    [1800, 1650, 1720, 1900, 2100, 2600, 2400],
-    [5200, 4800, 5600, 5100, 4700, 6900, 7400],
-    [6100, 5900, 6400, 7200, 6600, 8800, 9100],
-    [8900, 8200, 9600, 9100, 7700, 6400, 8300],
+    [18, 16, 17, 19, 21, 26, 24],
+    [52, 48, 56, 51, 47, 69, 74],
+    [61, 59, 64, 72, 66, 88, 91],
+    [89, 82, 96, 91, 77, 64, 83],
   ],
   store: [
-    [0, 0, 0, 0, 0, 0, 0],
-    [620, 540, 600, 680, 820, 1900, 1500],
-    [980, 910, 1040, 1150, 1380, 2600, 2200],
-    [740, 690, 810, 880, 1240, 1500, 900],
+    [6, 5, 6, 6, 8, 19, 15],
+    [9, 9, 10, 11, 13, 26, 22],
+    [14, 13, 15, 16, 19, 30, 26],
+    [7, 6, 8, 8, 12, 15, 9],
   ],
 };
 const heat = (s: Scope) => (s !== "all" ? HEAT[s] : HEAT.online.map((r, i) => r.map((v, j) => v + (HEAT.store[i]?.[j] ?? 0))));
 interface Split { label: string; value: number }
-function visitSplit(s: Scope): { total: number; delta: number; label: string; parts: Split[] } {
+function detectionSplit(s: Scope): { total: number; delta: number; label: string; parts: Split[] } {
   if (s === "store")
-    return { total: 52460, delta: 0.031, label: "Store footfall", parts: [{ label: "Walk-in", value: 37250 }, { label: "Click & collect", value: 11020 }, { label: "Appointments", value: 4190 }] };
+    return { total: 164, delta: 0.071, label: "Refund detections", parts: [{ label: "Service failures", value: 92 }, { label: "Duplicate charges", value: 48 }, { label: "Billing errors", value: 24 }] };
   if (s === "online")
-    return { total: 162400, delta: 0.112, label: "Website visits", parts: [{ label: "Mobile", value: 103940 }, { label: "Desktop", value: 47100 }, { label: "Tablet", value: 11360 }] };
-  return { total: 214860, delta: 0.085, label: "Total visits", parts: [{ label: "Website", value: 162400 }, { label: "In store", value: 41440 }, { label: "Click & collect", value: 11020 }] };
+    return { total: 612, delta: 0.142, label: "Subscription alerts", parts: [{ label: "Silent price hikes", value: 318 }, { label: "Forgotten trials", value: 214 }, { label: "Unused for 60+ days", value: 80 }] };
+  return { total: 776, delta: 0.118, label: "Detections this month", parts: [{ label: "Price hikes", value: 318 }, { label: "Forgotten trials", value: 214 }, { label: "Refundable charges", value: 164 }, { label: "Unused", value: 80 }] };
 }
-const KPI: Record<Scope, { active: number; activeD: number; units: number; unitsD: number; conv: number; convD: number; score: number; scoreD: number; note: [string, string] }> = {
-  all: { active: 48320, activeD: 0.142, units: 3842, unitsD: 0.064, conv: 0.048, convD: -0.002, score: 86, scoreD: 3, note: ["Ahead of plan", "Both channels beat last month. Online did most of the lifting."] },
-  online: { active: 31140, activeD: 0.186, units: 2316, unitsD: 0.098, conv: 0.039, convD: -0.004, score: 91, scoreD: 6, note: ["Online is carrying the quarter", "Mobile checkout is converting better since the new payment page."] },
-  store: { active: 17180, activeD: 0.071, units: 1526, unitsD: 0.022, conv: 0.074, convD: 0.008, score: 74, scoreD: -2, note: ["Shops slightly behind plan", "Weekday footfall dipped at Harbor. Weekends are still strong."] },
+const KPI: Record<Scope, { saved: number; savedD: number; recovered: number; recoveredD: number; subs: number; subsD: number; success: number; successD: number; score: number; scoreD: number; note: [string, string] }> = {
+  all: { saved: 48320, savedD: 0.142, recovered: 12840, recoveredD: 0.21, subs: 38, subsD: 0.064, success: 0.86, successD: 0.03, score: 86, scoreD: 3, note: ["Ahead of plan", "Avenor caught 3 silent price hikes this month and recovered two refunds while you slept."] },
+  online: { saved: 31140, savedD: 0.186, recovered: 7600, recoveredD: 0.18, subs: 38, subsD: 0.064, success: 0.91, successD: 0.06, score: 91, scoreD: 6, note: ["Subscriptions well guarded", "Two trials were about to auto-renew — both cancelled in time."] },
+  store: { saved: 17180, savedD: 0.071, recovered: 5240, recoveredD: 0.09, subs: 12, subsD: 0.022, success: 0.74, successD: -0.02, score: 74, scoreD: -2, note: ["A few refunds pending", "Three merchants are slow to respond. Avenor is following up automatically."] },
 };
-const UNIT_TARGET: Record<Scope, number> = { all: 5000, online: 3000, store: 2000 };
+const SUBS_TARGET: Record<Scope, number> = { all: 50, online: 50, store: 20 };
 const EQ: Record<Scope, number[]> = {
   all: [0.42, 0.55, 0.5, 0.68, 0.61, 0.74, 0.58, 0.82, 0.7, 0.9],
   online: [0.35, 0.48, 0.44, 0.6, 0.56, 0.66, 0.5, 0.7, 0.62, 0.78],
@@ -170,64 +157,93 @@ const EQ: Record<Scope, number[]> = {
 };
 const fillY = (v: number, max: number) => (1 - Math.min(1, v / max)) * 100;
 
-type Channel = "online" | "store";
-type OrderStatus = "pending" | "paid" | "packed" | "shipped" | "delivered";
-const FLOW: OrderStatus[] = ["pending", "paid", "packed", "shipped", "delivered"];
-const STATUS_LABEL: Record<OrderStatus, string> = { pending: "Pending", paid: "Paid", packed: "Packed", shipped: "Shipped", delivered: "Delivered" };
-const STATUS_DOT: Record<OrderStatus, string> = { pending: "var(--cb-warn)", paid: "var(--cb-primary)", packed: "var(--cb-sea)", shipped: "var(--cb-primary)", delivered: "var(--cb-up)" };
-const STAFF = ["Leo Tanaka", "Jonah Okafor"];
-interface Line { name: string; qty: number; price: number; hue: number }
-interface OrderEvent { status: OrderStatus; ago: number; by: string }
-interface Order {
-  id: string; customer: string; city: string; hue: number; channel: Channel; payment: string;
-  status: OrderStatus; placed: number; lines: Line[]; address: string; history: OrderEvent[];
-}
-const PRODUCTS: Record<string, [number, number]> = {
-  "Stoneware Mug, Fog": [24, 210], "Linen Tea Towels, set of 3": [32, 30], "Oak Serving Board": [58, 35],
-  "Copper Watering Can": [74, 20], "Ceramic Planter, Sand": [38, 40], "Waffle Bath Towel": [42, 190],
-  "Brass Desk Lamp": [129, 45], "Walnut Pen Tray": [36, 25], "Glass Carafe, 1 L": [28, 195],
-  "Wool Throw, Moss": [118, 110], "Beeswax Candles, pair": [22, 48], "Cast Iron Skillet": [64, 230], "Pour-over Kettle": [89, 200],
+/* =========================================================================
+   Claims — Avenor's domain, shaped like the Django state machine.
+   ========================================================================= */
+type ClaimType = "PRICE_HIKE" | "REFUND" | "DUPLICATE" | "CANCELLATION";
+type ClaimStatus = "DETECTED" | "POLICY_CHECKED" | "PENDING_APPROVAL" | "SUBMITTED" | "RESOLVED" | "REJECTED";
+/* the happy path, in order — drives the stepper in the claim sheet */
+const FLOW: ClaimStatus[] = ["DETECTED", "POLICY_CHECKED", "PENDING_APPROVAL", "SUBMITTED", "RESOLVED"];
+const STATUS_LABEL: Record<ClaimStatus, string> = {
+  DETECTED: "Detected", POLICY_CHECKED: "Policy checked", PENDING_APPROVAL: "Pending approval",
+  SUBMITTED: "Submitted", RESOLVED: "Resolved", REJECTED: "Rejected",
 };
-const L = (name: string, qty: number): Line => ({ name, qty, price: PRODUCTS[name]?.[0] ?? 0, hue: PRODUCTS[name]?.[1] ?? 200 });
-function seedOrder(id: string, customer: string, city: string, hue: number, placed: number, channel: Channel, payment: string, status: OrderStatus, lines: Line[], street: string): Order {
-  const reach = FLOW.indexOf(status);
-  const history: OrderEvent[] = FLOW.slice(0, reach + 1).map((s, i) => ({
-    status: s,
-    ago: Math.max(2, placed - i * (placed / (reach + 1.4))),
-    by: i === 0 ? "Checkout" : i === 1 ? "Payment" : STAFF[(id.charCodeAt(id.length - 1) + i) % 2] ?? "Leo Tanaka",
-  }));
-  return { id, customer, city, hue, channel, payment, status, placed, lines, history, address: channel === "store" ? "Collected in store" : `${street}, ${city}` };
+const STATUS_DOT: Record<ClaimStatus, string> = {
+  DETECTED: "var(--cb-faint)", POLICY_CHECKED: "var(--cb-sea)", PENDING_APPROVAL: "var(--cb-warn)",
+  SUBMITTED: "var(--cb-primary)", RESOLVED: "var(--cb-up)", REJECTED: "var(--cb-down)",
+};
+const TYPE_LABEL: Record<ClaimType, string> = {
+  PRICE_HIKE: "Price hike", REFUND: "Refund", DUPLICATE: "Duplicate charge", CANCELLATION: "Cancellation",
+};
+/* a claim is "open" (needs attention) until it reaches a terminal state */
+const isOpen = (c: Claim) => c.status === "DETECTED" || c.status === "POLICY_CHECKED" || c.status === "PENDING_APPROVAL";
+
+interface ClaimEvent { status: ClaimStatus; ago: number; by: string }
+interface Claim {
+  id: string; merchant: string; type: ClaimType; hue: number; amount: number;
+  status: ClaimStatus; detected: number; citation: string; detail: string; history: ClaimEvent[];
 }
-const SEED_ORDERS: Order[] = [
-  seedOrder("#10482", "Sofia Bianchi", "Brooklyn, NY", 181, 22, "online", "Apple Pay", "pending", [L("Oak Serving Board", 1), L("Beeswax Candles, pair", 2)], "412 Willow St"),
-  seedOrder("#10481", "Ravi Kapoor", "Phoenix, AZ", 60, 100, "online", "Card", "pending", [L("Stoneware Mug, Fog", 2)], "88 Cedar St"),
-  seedOrder("#10480", "Hana Sato", "San Diego, CA", 350, 190, "online", "PayPal", "pending", [L("Wool Throw, Moss", 1)], "731 Maple St"),
-  seedOrder("#10479", "Amara Okoye", "Austin, TX", 25, 300, "store", "Card", "paid", [L("Brass Desk Lamp", 1), L("Walnut Pen Tray", 1)], ""),
-  seedOrder("#10478", "Wren & Field Café", "Denver, CO", 150, 420, "online", "Card", "packed", [L("Stoneware Mug, Fog", 24), L("Glass Carafe, 1 L", 12)], "19 Birch St"),
-  seedOrder("#10477", "Theo Lindqvist", "Seattle, WA", 200, 560, "online", "Apple Pay", "paid", [L("Pour-over Kettle", 1)], "506 Alder St"),
-  seedOrder("#10476", "Marcus Hale", "Chicago, IL", 215, 700, "store", "Cash", "delivered", [L("Cast Iron Skillet", 1), L("Linen Tea Towels, set of 3", 1)], ""),
-  seedOrder("#10475", "Elena Marsh", "Portland, OR", 330, 900, "online", "Card", "shipped", [L("Wool Throw, Moss", 1), L("Beeswax Candles, pair", 1)], "240 Willow St"),
-  seedOrder("#10474", "The Linen Room", "Charleston, SC", 209, 1150, "online", "Card", "shipped", [L("Waffle Bath Towel", 18)], "77 Maple St"),
-  seedOrder("#10473", "Oliver Grant", "Boston, MA", 45, 1500, "store", "Card", "delivered", [L("Ceramic Planter, Sand", 2)], ""),
-  seedOrder("#10472", "Kofi Mensah", "Atlanta, GA", 170, 1900, "online", "PayPal", "delivered", [L("Copper Watering Can", 1)], "903 Cedar St"),
-  seedOrder("#10471", "Greta Novak", "Minneapolis, MN", 209, 2400, "store", "Apple Pay", "delivered", [L("Glass Carafe, 1 L", 1), L("Stoneware Mug, Fog", 2)], ""),
-  seedOrder("#10470", "Ines Duarte", "Miami, FL", 10, 2900, "online", "Card", "packed", [L("Linen Tea Towels, set of 3", 1), L("Beeswax Candles, pair", 1)], "15 Alder St"),
-  seedOrder("#10469", "Clara Jensen", "Madison, WI", 190, 3500, "store", "Card", "delivered", [L("Walnut Pen Tray", 1)], ""),
+const ACTORS: Record<ClaimStatus, string> = {
+  DETECTED: "Detector agent", POLICY_CHECKED: "Policy verifier", PENDING_APPROVAL: "Avenor",
+  SUBMITTED: "You", RESOLVED: "Merchant", REJECTED: "Policy verifier",
+};
+function seedClaim(id: string, merchant: string, type: ClaimType, hue: number, amount: number, detected: number, status: ClaimStatus, citation: string, detail: string): Claim {
+  const path: ClaimStatus[] = status === "REJECTED" ? ["DETECTED", "POLICY_CHECKED", "REJECTED"] : FLOW.slice(0, FLOW.indexOf(status) + 1);
+  const history: ClaimEvent[] = path.map((s, i) => ({
+    status: s,
+    ago: Math.max(1, detected - i * (detected / (path.length + 0.4))),
+    by: ACTORS[s],
+  }));
+  return { id, merchant, type, hue, amount, status, detected, citation, detail, history };
+}
+const SEED_CLAIMS: Claim[] = [
+  seedClaim("CLM-3012", "Netflix", "PRICE_HIKE", 358, 36, 35, "PENDING_APPROVAL",
+    "Netflix may change plans and prices; members are notified at least 30 days before a price change takes effect.",
+    "Standard plan rose from $15.49 to $18.49 (+$3.00/mo). Notice was not received 30 days prior."),
+  seedClaim("CLM-3011", "IndiGo", "REFUND", 210, 60, 100, "PENDING_APPROVAL",
+    "Flights delayed by more than 3 hours are eligible for a refund of up to 5000 rupees.",
+    "Flight 6E-237 was delayed 3h 40m. Eligible for compensation under the delay clause."),
+  seedClaim("CLM-3010", "Spotify", "CANCELLATION", 141, 10, 190, "DETECTED",
+    "",
+    "Premium unused for 68 days. Candidate for cancellation before the next renewal on the 14th."),
+  seedClaim("CLM-3009", "Adobe", "PRICE_HIKE", 25, 48, 300, "POLICY_CHECKED",
+    "Creative Cloud subscription fees may be adjusted; continued use after notice constitutes acceptance.",
+    "Creative Cloud rose $4/mo. Checking whether 30-day notice was served."),
+  seedClaim("CLM-3008", "Amazon Prime", "DUPLICATE", 150, 15, 420, "SUBMITTED",
+    "Duplicate charges made in error are refunded to the original payment method within 5–7 business days.",
+    "Charged twice for the annual plan on Mar 3. Duplicate submitted to Amazon."),
+  seedClaim("CLM-3007", "Audible", "CANCELLATION", 200, 15, 560, "RESOLVED",
+    "Unused credits are not refundable, but a membership may be cancelled at any time.",
+    "Membership cancelled before renewal. $14.95/mo saved going forward."),
+  seedClaim("CLM-3006", "Disney+", "PRICE_HIKE", 300, 24, 700, "RESOLVED",
+    "Subscribers are notified of price changes by email before the new rate applies.",
+    "Price hike reversed for one cycle after dispute. $2/mo credited."),
+  seedClaim("CLM-3005", "NordVPN", "REFUND", 160, 60, 900, "SUBMITTED",
+    "A 30-day money-back guarantee applies to all plans, no questions asked.",
+    "Cancelled on day 12. Full refund requested under the money-back guarantee."),
+  seedClaim("CLM-3004", "The Times", "PRICE_HIKE", 209, 18, 1150, "REJECTED",
+    "Introductory rates automatically move to the standard rate after the promotional period.",
+    "Rate increase was disclosed in the intro terms — not eligible for a claim."),
+  seedClaim("CLM-3003", "Dropbox", "CANCELLATION", 45, 120, 1500, "RESOLVED",
+    "Plans can be downgraded or cancelled at any time from account settings.",
+    "Plus plan unused for 90 days. Cancelled; $11.99/mo saved."),
+  seedClaim("CLM-3002", "YouTube Premium", "DUPLICATE", 10, 14, 1900, "RESOLVED",
+    "Accidental duplicate charges are reversed once verified against the billing record.",
+    "Billed on two accounts for the same household. One charge refunded."),
+  seedClaim("CLM-3001", "Peloton", "CANCELLATION", 190, 44, 2400, "RESOLVED",
+    "The All-Access Membership can be paused or cancelled; billing stops at the end of the cycle.",
+    "Membership unused since January. Cancelled before the next bill."),
 ];
-const subtotal = (o: Order) => o.lines.reduce((s, l) => s + l.qty * l.price, 0);
-const shippingOf = (o: Order) => (o.channel === "store" || subtotal(o) > 75 ? 0 : 6.5);
-const orderTotal = (o: Order) => subtotal(o) + shippingOf(o);
-const itemsOf = (o: Order) => o.lines.reduce((s, l) => s + l.qty, 0);
-const isOpen = (o: Order) => o.status === "pending" || o.status === "paid" || o.status === "packed";
+const avgRefund = (cs: Claim[]) => cs.reduce((s, c) => s + c.amount, 0) / Math.max(1, cs.length);
 
 interface Member { initials: string; name: string; hue: number }
 
 interface Notice { id: string; icon: LucideIcon; text: string; ago: number }
 const NOTICES: Notice[] = [
-  { id: "n1", icon: ShoppingCart, text: "New order #10482 from Sofia Bianchi", ago: 22 },
-  { id: "n2", icon: MessageSquare, text: "Sofia Bianchi sent you a message", ago: 4 },
-  { id: "n3", icon: TriangleAlert, text: "Enamel Colander is out of stock", ago: 180 },
-  { id: "n4", icon: Package, text: "Wren & Field Café order is packed", ago: 300 },
+  { id: "n1", icon: TriangleAlert, text: "Netflix raised your plan by $3.00/mo", ago: 35 },
+  { id: "n2", icon: ShieldCheck, text: "IndiGo refund is ready for your approval", ago: 100 },
+  { id: "n3", icon: Clock, text: "Spotify unused 68 days — renews in 4 days", ago: 190 },
+  { id: "n4", icon: Check, text: "Audible membership cancelled — $14.95/mo saved", ago: 560 },
 ];
 
 const STYLE = `
@@ -272,61 +288,17 @@ const STYLE = `
   --cb-warn:#e8bd62;--cb-warn-soft:rgba(232,189,98,.13);--cb-sea:#6ccbd3;--cb-sea-soft:rgba(108,203,211,.13);
   color-scheme:dark;
 }
-.cb[data-palette="mono"]{
-  --cb-bg:#efefed;--cb-mesh-a:#e1e1de;--cb-mesh-b:#f9f9f7;--cb-mesh-c:#e6e6e3;
-  --cb-glass:rgba(255,255,255,.64);--cb-glass-2:rgba(255,255,255,.78);--cb-glass-3:rgba(255,255,255,.94);--cb-rim:rgba(255,255,255,.92);
-  --cb-float:#fcfcfb;--cb-surface:#fcfcfb;
-  --cb-well:rgba(17,17,17,.06);--cb-line:rgba(17,17,17,.09);--cb-line-2:rgba(17,17,17,.17);
-  --cb-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 22px 44px -30px rgba(0,0,0,.22);
-  --cb-text:#121212;--cb-muted:#4f4f4c;--cb-faint:#636360;
-  --cb-primary:#121212;--cb-primary-2:#a3a39e;--cb-primary-ink:#121212;--cb-primary-soft:#e4e4e1;
-  --cb-pill:#121212;--cb-on-pill:#f6f6f4;--cb-dock:#121212;--cb-on-dock:#f6f6f4;
-  --cb-sky:#121212;--cb-mint:#ffffff;--cb-lemon:#e2e2de;--cb-coral:#d2d2cd;
-  --cb-ocean:#121212;--cb-oc-1:#ffffff;--cb-oc-2:#8e8e89;--cb-oc-3:#cfcfca;
-  --cb-c1:#121212;--cb-c2:#b4b4af;--cb-c3:#6a6a66;--cb-c4:#8e8e89;--cb-c5:#c8c8c3;
-  --cb-hatch:rgba(0,0,0,.16);--cb-hatch-bg:rgba(0,0,0,.035);
-  --cb-heat-0:#e8e8e5;--cb-heat-1:#d0d0cc;--cb-heat-2:#a6a6a1;--cb-heat-3:#696965;--cb-heat-4:#121212;
-  --cb-sea:#3f3f3c;--cb-sea-soft:#e4e4e1;--cb-sat:0;
-}
-.cb[data-palette="mono"][data-theme="dark"]{
-  --cb-bg:#0b0b0b;--cb-mesh-a:rgba(255,255,255,.05);--cb-mesh-b:rgba(255,255,255,.025);--cb-mesh-c:rgba(255,255,255,.035);
-  --cb-glass:rgba(255,255,255,.045);--cb-glass-2:rgba(255,255,255,.08);--cb-glass-3:#202020;--cb-rim:rgba(255,255,255,.075);
-  --cb-float:#1a1a1a;--cb-surface:#161616;
-  --cb-well:rgba(255,255,255,.065);--cb-line:rgba(255,255,255,.085);--cb-line-2:rgba(255,255,255,.16);
-  --cb-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 24px 48px -30px rgba(0,0,0,.8);
-  --cb-text:#ededeb;--cb-muted:#a9a9a5;--cb-faint:#8e8e8a;
-  --cb-primary:#ededeb;--cb-primary-2:#6c6c68;--cb-primary-ink:#ffffff;--cb-primary-soft:rgba(255,255,255,.1);
-  --cb-pill:#ededeb;--cb-on-pill:#111111;--cb-dock:rgba(255,255,255,.08);--cb-on-dock:#ededeb;
-  --cb-sky:#f0f0ee;--cb-mint:#d6d6d2;--cb-lemon:#c2c2bd;--cb-coral:#ababa6;--cb-ocean:#222222;
-  --cb-c1:#ededeb;--cb-c2:#6c6c68;--cb-c3:#a9a9a5;--cb-c4:#8e8e8a;--cb-c5:#c4c4bf;
-  --cb-hatch:rgba(255,255,255,.2);--cb-hatch-bg:rgba(255,255,255,.04);
-  --cb-heat-0:#1a1a1a;--cb-heat-1:#2e2e2e;--cb-heat-2:#4c4c4a;--cb-heat-3:#8a8a86;--cb-heat-4:#ededeb;
-  --cb-sea:#c4c4bf;--cb-sea-soft:rgba(255,255,255,.1);
-}
 .cb[data-palette="ocean"]{
   --cb-bg:#e4ebf0;--cb-mesh-a:#b4d3ef;--cb-mesh-b:#b6e2e6;--cb-mesh-c:#cfe0f3;
+  --cb-primary:#1f6aa6;--cb-primary-2:#8ec6ef;--cb-primary-ink:#164f7e;--cb-primary-soft:#d2e6f6;
   --cb-sky:#9fcbef;--cb-mint:#9fdce0;--cb-lemon:#cfe3f5;--cb-coral:#8fc6d6;
-  --cb-ocean:#173f5f;--cb-oc-1:#9fcbef;--cb-oc-2:#9fdce0;--cb-oc-3:#ffffff;
+  --cb-ocean:#163f5f;--cb-oc-1:#9fcbef;--cb-oc-2:#9fdce0;--cb-oc-3:#ffffff;
+  --cb-c1:#1f6aa6;--cb-c2:#8ec6ef;--cb-c3:#2f9a8e;--cb-c4:#5fa7d6;--cb-c5:#3f86c0;
+  --cb-heat-0:#e3ebf1;--cb-heat-1:#c6def0;--cb-heat-2:#8fc0e8;--cb-heat-3:#4d8fc5;--cb-heat-4:#1f6aa6;
 }
 .cb[data-palette="ocean"][data-theme="dark"]{
   --cb-bg:#0a1118;--cb-mesh-a:rgba(60,130,200,.34);--cb-mesh-b:rgba(40,160,170,.24);--cb-mesh-c:rgba(90,140,210,.16);
   --cb-ocean:#1e4c70;
-}
-.cb[data-palette="sage"]{
-  --cb-bg:#e9ebe4;--cb-mesh-a:#cfe3c8;--cb-mesh-b:#e6e2c6;--cb-mesh-c:#c9e2d6;
-  --cb-primary:#2f6b4f;--cb-primary-2:#9ccdb2;--cb-primary-ink:#245640;--cb-primary-soft:#dcede3;
-  --cb-sky:#bfe0c4;--cb-mint:#a9dcc6;--cb-lemon:#ece2a8;--cb-coral:#e9c9a7;
-  --cb-ocean:#234a3a;--cb-oc-1:#bfe0c4;--cb-oc-2:#ece2a8;--cb-oc-3:#ffffff;
-  --cb-c1:#2f6b4f;--cb-c2:#9ccdb2;--cb-c3:#5c9a3e;--cb-c4:#d0864f;--cb-c5:#c79a2a;
-  --cb-hatch:rgba(47,107,79,.22);--cb-hatch-bg:rgba(47,107,79,.05);
-  --cb-heat-0:#e5ebe3;--cb-heat-1:#cfe5d6;--cb-heat-2:#9fcbb0;--cb-heat-3:#5f9e7c;--cb-heat-4:#2f6b4f;
-}
-.cb[data-palette="sage"][data-theme="dark"]{
-  --cb-bg:#0c120f;--cb-mesh-a:rgba(80,160,110,.28);--cb-mesh-b:rgba(200,180,90,.14);--cb-mesh-c:rgba(60,150,130,.2);
-  --cb-primary:#8fd1ad;--cb-primary-2:#b9e3c8;--cb-primary-ink:#b9e3c8;--cb-primary-soft:rgba(143,209,173,.15);--cb-ocean:#2a5845;
-  --cb-c1:#8fd1ad;--cb-c2:#c9e8d3;--cb-c3:#a6d36f;--cb-c4:#f0a576;--cb-c5:#e7c159;
-  --cb-hatch:rgba(150,215,175,.26);--cb-hatch-bg:rgba(150,215,175,.06);
-  --cb-heat-0:#151d18;--cb-heat-1:#1d3a2b;--cb-heat-2:#295c43;--cb-heat-3:#3f8d64;--cb-heat-4:#8fd1ad;
 }
 @layer components{
 .cb *,.cb *::before,.cb *::after{box-sizing:border-box}
@@ -343,6 +315,8 @@ const STYLE = `
 .cb-btn-ink:hover{background:color-mix(in srgb,var(--cb-pill) 84%,var(--cb-primary))}
 .cb-btn-ghost{background:transparent;box-shadow:none;color:var(--cb-muted)}
 .cb-btn-ghost:hover{background:var(--cb-well);color:var(--cb-text)}
+.cb-btn-up{background:var(--cb-up);color:#fff;box-shadow:none}
+.cb-btn-up:hover{filter:brightness(1.05)}
 .cb-btn-sm{height:34px;padding:0 13px;font-size:12.5px}
 .cb-input{width:100%;height:40px;padding:0 14px;border:0;border-radius:14px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;transition:box-shadow .2s}
 .cb-input::placeholder{color:var(--cb-faint)}
@@ -364,14 +338,13 @@ const STYLE = `
   color:var(--cb-text);border-radius:22px;
 }
 .cb-sky{background:var(--cb-sky)}.cb-mint{background:var(--cb-mint)}.cb-lemon{background:var(--cb-lemon)}.cb-coral{background:var(--cb-coral)}
-.cb-ocean,.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-sky{
+.cb-ocean{
   --cb-text:#f3f7f8;--cb-muted:rgba(243,247,248,.78);--cb-faint:rgba(243,247,248,.7);
   --cb-well:rgba(255,255,255,.12);--cb-line:rgba(255,255,255,.14);--cb-line-2:rgba(255,255,255,.24);
   --cb-surface:var(--cb-ocean);--cb-up:#8fe3c4;--cb-up-soft:rgba(143,227,196,.16);--cb-down:#ffb3a1;--cb-down-soft:rgba(255,179,161,.16);
   --cb-primary:#f3f7f8;--cb-primary-ink:#f3f7f8;--cb-c1:var(--cb-oc-1);--cb-c2:var(--cb-oc-2);--cb-c4:var(--cb-oc-3);--cb-rim:rgba(255,255,255,.1);
-  color:var(--cb-text);
+  color:var(--cb-text);background:var(--cb-ocean);border-radius:22px;
 }
-.cb-ocean{background:var(--cb-ocean);border-radius:22px}
 .cb-hatch{background:repeating-linear-gradient(-45deg,var(--cb-hatch) 0 2px,transparent 2px 7px),var(--cb-hatch-bg)}
 .cb-hatch-fc{border:1.5px dashed color-mix(in srgb,var(--cb-primary) 50%,transparent);background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--cb-hatch) 55%,transparent) 0 2px,transparent 2px 7px)}
 .cb-lens{background:linear-gradient(180deg,var(--cb-primary-2),var(--cb-primary) 40%,var(--cb-primary-ink));box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
@@ -392,7 +365,6 @@ const STYLE = `
 .cb-dock-btn:hover,.cb-dock-btn:focus-visible,.cb-dock-btn[aria-current="page"],.cb-dock-btn[aria-expanded="true"]{opacity:1;background:rgba(255,255,255,.13)}
 .cb-dock-btn:focus-visible{outline-color:var(--cb-on-dock)}
 .cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[aria-current="page"]::after{background:#fff}
 .cb-tipr{position:absolute;left:calc(100% + 14px);top:50%;translate:0 -50%;padding:6px 10px;border-radius:10px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);font-size:12.5px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
 .cb-dock-btn:hover .cb-tipr,.cb-dock-btn:focus-visible .cb-tipr{opacity:1}
 @media (max-width:1023.98px){
@@ -401,26 +373,20 @@ const STYLE = `
 }
 .cb-scroll{scrollbar-width:thin;scrollbar-color:var(--cb-line-2) transparent}
 .cb-noscroll{scrollbar-width:none}.cb-noscroll::-webkit-scrollbar{display:none}
-.cb-fade-x{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
 .cb-row{transition:background-color .15s}
 .cb-row:hover{background:var(--cb-surface-2)}
-.cb-locked{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
-@media (min-width:1280px){.cb-locked{grid-template-columns:minmax(320px,1fr) minmax(0,2fr);flex:1;min-height:560px;gap:18px}}
-.cb-callout{color:#f3f7f8;background:radial-gradient(110% 130% at 100% 0%,color-mix(in srgb,var(--cb-primary-2) 34%,transparent),transparent 58%),linear-gradient(140deg,var(--cb-ocean),color-mix(in srgb,var(--cb-ocean) 58%,#000))}
-.cb[data-palette="mono"][data-theme="dark"] .cb-callout{background:radial-gradient(110% 130% at 100% 0%,rgba(255,255,255,.12),transparent 58%),linear-gradient(140deg,#2a2a2a,#111)}
-.cb-sk{--cb-glass-2:color-mix(in srgb,var(--cb-float) 88%,transparent)}
-.cb-dock-btn[data-on="true"]{opacity:1;background:rgba(255,255,255,.13)}
-.cb-dock-btn[data-on="true"]::after{content:'';position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[data-on="true"]::after{background:#fff}
 @media (prefers-reduced-motion:reduce){.cb-mesh i,.cb-ping::after{animation:none}}
 }
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 `;
 
+/* Avenor shield mark */
 function Logo({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path d="M4.5 3.5h15v4.2h-4.6v4.4h-4.4v4.4H6.6v4h-2.1z" fill="currentColor" />
+      <path d="M12 2.3 L20.3 5.4 L20.3 11 C20.3 16.1 16.7 20.2 12 21.8 C7.3 20.2 3.7 16.1 3.7 11 L3.7 5.4 Z" fill="currentColor" opacity="0.16" />
+      <path d="M12 2.3 L20.3 5.4 L20.3 11 C20.3 16.1 16.7 20.2 12 21.8 C7.3 20.2 3.7 16.1 3.7 11 L3.7 5.4 Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M8.9 16 L12 7.7 L15.1 16 M10 13.5 L14 13.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -527,11 +493,8 @@ interface PillItem<T extends string> {
   id: T;
   label: string;
   count?: number;
-  locked?: boolean;
-  trail?: ReactNode;
   attrs?: ButtonHTMLAttributes<HTMLButtonElement>;
   current?: boolean;
-  sr?: string;
 }
 
 function PillTabs<T extends string>({ items, value, onSelect, label, variant }: {
@@ -580,10 +543,6 @@ function PillTabs<T extends string>({ items, value, onSelect, label, variant }: 
           {it.count ? (
             <span className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-4 ${copy ? (ink ? "bg-white/20 [.cb[data-theme=dark]_&]:bg-black/15" : "cb-well") : "cb-well"}`}>{it.count}</span>
           ) : null}
-          {it.locked ? <Lock size={12} strokeWidth={2.2} aria-hidden="true" className="-ml-0.5 flex-none opacity-55" /> : null}
-          {it.trail}
-          {!copy && it.locked ? <span className="sr-only">, full template page</span> : null}
-          {!copy && it.sr ? <span className="sr-only">{it.sr}</span> : null}
         </>
       );
       const cls = `inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold ${ink ? "px-4 py-2.5 text-[13.5px]" : "px-[15px] py-2 text-[13.5px]"}`;
@@ -742,7 +701,7 @@ function Spark({ scope, delay }: { scope: Scope; delay: number }) {
   const r = revenue(scope, "cur");
   const pts = Array.from({ length: 8 }, (_, i) => r[(MONTH - 7 + i + 12) % 12] ?? 0);
   const lo = Math.min(...pts) * 0.9, hi = Math.max(...pts);
-  const xy = pts.map((v, i) => [4 + i * (76 / 7), 34 - ((v - lo) / (hi - lo)) * 28] as const);
+  const xy = pts.map((v, i) => [4 + i * (76 / 7), 34 - ((v - lo) / (hi - lo || 1)) * 28] as const);
   const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
   const end = xy[xy.length - 1] ?? [80, 20];
   return (
@@ -820,7 +779,7 @@ function Gauge({ score, scoreD }: { score: number; scoreD: number }) {
   });
   return (
     <div className="relative mx-auto mt-0.5 w-full max-w-[290px]">
-      <svg viewBox="0 0 240 136" className="block h-auto w-full overflow-visible" role="img" aria-label={`Sales score ${score} of 100`}>
+      <svg viewBox="0 0 240 136" className="block h-auto w-full overflow-visible" role="img" aria-label={`Recovery score ${score} of 100`}>
         <defs>
           <linearGradient id={`${id}g`} x1="0" x2="1" y1="0" y2="0">
             <stop offset="0" style={{ stopColor: "var(--cb-c2)" }} />
@@ -849,7 +808,7 @@ function Gauge({ score, scoreD }: { score: number; scoreD: number }) {
   );
 }
 
-function RevenueChart({ scope }: { scope: Scope }) {
+function RecoveryChart({ scope }: { scope: Scope }) {
   const [year, setYear] = useState<"cur" | "prev">("cur");
   const [pinned, setPinned] = useState(MONTH);
   const [shown, setShown] = useState(MONTH);
@@ -888,7 +847,7 @@ function RevenueChart({ scope }: { scope: Scope }) {
   return (
     <>
       <header className="mb-3.5 flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Revenue <InfoDot text={`Monthly revenue. November and December ${YEAR} are the forecast.`} /></h2>
+        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Money recovered <InfoDot text={`Refunds and savings Avenor recovered each month. November and December ${YEAR} are projected.`} /></h2>
         <span className="cb-faint text-[12.5px] max-sm:order-3 max-sm:w-full">{money(total)} {year === "cur" ? "so far this year" : `in ${YEAR - 1}`}</span>
         <div className="ml-auto">
           <Segmented small label="Year" items={[{ id: "prev", label: String(YEAR - 1) }, { id: "cur", label: String(YEAR) }]} value={year} onChange={(y) => setYear(y as "cur" | "prev")} />
@@ -918,7 +877,7 @@ function RevenueChart({ scope }: { scope: Scope }) {
           <div
             ref={colsRef}
             role="group"
-            aria-label={`Monthly revenue, ${yr}. Use the arrow keys to read each month.`}
+            aria-label={`Monthly money recovered, ${yr}. Use the arrow keys to read each month.`}
             className="absolute inset-y-0 left-11 right-0 grid grid-cols-12 max-sm:left-[38px]"
             onPointerMove={(e) => { if (e.pointerType === "mouse") { const i = nearest(e.clientX); if (i !== shown) setShown(i); } }}
             onPointerLeave={(e) => { if (e.pointerType === "mouse") setShown(pinned); }}
@@ -949,7 +908,7 @@ function RevenueChart({ scope }: { scope: Scope }) {
                 ref={(el) => { btns.current[i] = el; }}
                 type="button"
                 tabIndex={i === pinned ? 0 : -1}
-                aria-label={`${m} ${yr}: ${moneyK((data[i] ?? 0) * 1000)}${isFc(i) ? " forecast" : ""}`}
+                aria-label={`${m} ${yr}: ${moneyK((data[i] ?? 0) * 1000)}${isFc(i) ? " projected" : ""}`}
                 onFocus={() => setShown(i)}
                 onBlur={() => setShown(pinned)}
                 onKeyDown={onKey(i)}
@@ -989,11 +948,11 @@ function RevenueChart({ scope }: { scope: Scope }) {
               >
                 <p className="mb-[7px] flex items-center justify-between gap-2 font-semibold">
                   <span>{MONTHS[shown]} {yr}</span>
-                  {isFc(shown) && <em className="rounded-[5px] bg-[rgba(142,195,234,.25)] px-1.5 py-px text-[11px] not-italic">Forecast</em>}
+                  {isFc(shown) && <em className="rounded-[5px] bg-[rgba(142,195,234,.25)] px-1.5 py-px text-[11px] not-italic">Projected</em>}
                 </p>
                 <dl className="m-0 grid gap-1">
-                  <div className="flex justify-between gap-[18px]"><dt className="opacity-70">Revenue</dt><dd className="m-0 font-semibold"><Count value={v * 1000} format={money} duration={0.6} /></dd></div>
-                  <div className="flex justify-between gap-[18px]"><dt className="opacity-70">Orders</dt><dd className="m-0 font-semibold"><Count value={(v * 1000) / AOV[scope]} format={num} duration={0.6} /></dd></div>
+                  <div className="flex justify-between gap-[18px]"><dt className="opacity-70">Recovered</dt><dd className="m-0 font-semibold"><Count value={v * 1000} format={money} duration={0.6} /></dd></div>
+                  <div className="flex justify-between gap-[18px]"><dt className="opacity-70">Claims</dt><dd className="m-0 font-semibold"><Count value={(v * 1000) / AOV[scope]} format={num} duration={0.6} /></dd></div>
                   <div className="flex justify-between gap-[18px]">
                     <dt className="opacity-70">vs last year</dt>
                     <dd className={`m-0 font-semibold ${yoy === null ? "" : yoy >= 0 ? "is-up" : "is-down"}`}>{yoy === null ? "—" : `${yoy >= 0 ? "+" : "−"}${Math.abs(yoy * 100).toFixed(1)}%`}</dd>
@@ -1003,7 +962,7 @@ function RevenueChart({ scope }: { scope: Scope }) {
             </motion.div>
           </div>
         </div>
-        <p className="sr-only" aria-live="polite">{MONTHS[shown]} {yr}: {money(v * 1000)} revenue{isFc(shown) ? " (forecast)" : ""}.</p>
+        <p className="sr-only" aria-live="polite">{MONTHS[shown]} {yr}: {money(v * 1000)} recovered{isFc(shown) ? " (projected)" : ""}.</p>
       </div>
     </>
   );
@@ -1027,14 +986,14 @@ function Heatmap({ scope }: { scope: Scope }) {
   return (
     <div ref={cardRef} className="relative">
       <header className="mb-3.5 flex min-h-8 items-center gap-2.5">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Visits by time <InfoDot text="When people visit the website and walk into the shops, last 4 weeks." /></h2>
+        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Detections by time <InfoDot text="When Avenor spots price hikes and refundable charges, last 4 weeks." /></h2>
         <div className="cb-faint ml-auto flex items-center gap-1 text-[11px]" aria-hidden="true">
           <span className="mx-[3px]">0</span>
           {[0, 1, 2, 3, 4].map((l) => <i key={l} className={`h-3.5 w-3.5 rounded ${l >= 3 ? "max-sm:hidden" : ""}`} style={{ background: `var(--cb-heat-${l})` }} />)}
           <span className="mx-[3px]">{max >= 1000 ? `${Math.round(max / 1000)}k+` : max}</span>
         </div>
       </header>
-      <div className="grid grid-cols-[98px_repeat(7,minmax(0,1fr))] items-center gap-[7px] max-md:grid-cols-[50px_repeat(7,minmax(0,1fr))] max-md:gap-[5px]" role="img" aria-label={busiest ? `Busiest: ${DAYS[busiest.c]} ${DAYPARTS[busiest.r]} with ${num(busiest.v)} visits.` : "Visits by time"} onPointerLeave={() => setHot(null)}>
+      <div className="grid grid-cols-[98px_repeat(7,minmax(0,1fr))] items-center gap-[7px] max-md:grid-cols-[50px_repeat(7,minmax(0,1fr))] max-md:gap-[5px]" role="img" aria-label={busiest ? `Busiest: ${DAYS[busiest.c]} ${DAYPARTS[busiest.r]} with ${num(busiest.v)} detections.` : "Detections by time"} onPointerLeave={() => setHot(null)}>
         <span />
         {DAYS.map((d) => <span key={d} className="cb-faint text-center text-[11px]">{d}</span>)}
         {h.map((row, r) => (
@@ -1069,7 +1028,7 @@ function Heatmap({ scope }: { scope: Scope }) {
             style={{ translateX: "-50%" }}
             aria-hidden="true"
           >
-            <b className="font-semibold">{num(h[hot.r]?.[hot.c] ?? 0)} visits</b>
+            <b className="font-semibold">{num(h[hot.r]?.[hot.c] ?? 0)} detections</b>
             <span className="opacity-70">{DAYS[hot.c]}, {DAYPARTS[hot.r]}</span>
           </motion.div>
         )}
@@ -1080,7 +1039,7 @@ function Heatmap({ scope }: { scope: Scope }) {
 
 const GAP = 1.4;
 function Donut({ scope }: { scope: Scope }) {
-  const v = visitSplit(scope);
+  const v = detectionSplit(scope);
   const [focus, setFocus] = useState(-1);
   const first = useRef(true);
   useEffect(() => { first.current = false; }, []);
@@ -1091,7 +1050,7 @@ function Donut({ scope }: { scope: Scope }) {
   const p = v.parts[k];
   return (
     <>
-      <header className="mb-3.5 flex min-h-8 items-center"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">{v.label} <InfoDot text="Visits this month and where they came from." /></h2></header>
+      <header className="mb-3.5 flex min-h-8 items-center"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">{v.label} <InfoDot text="What Avenor flagged this month, by type." /></h2></header>
       <div className="grid grid-cols-[minmax(0,1fr)_168px] items-center gap-[18px] max-sm:grid-cols-1">
         <div className="min-w-0">
           <p className="text-[26px] font-semibold leading-[1.1] tracking-[-0.025em]"><Count value={v.total} format={num} duration={1.3} delay={first.current ? 0.8 : 0.1} /></p>
@@ -1119,7 +1078,7 @@ function Donut({ scope }: { scope: Scope }) {
           </ul>
         </div>
         <div className="relative aspect-square w-[168px] max-sm:row-start-1 max-sm:w-40 max-sm:justify-self-center">
-          <svg viewBox="0 0 160 160" className="block h-full w-full overflow-visible" role="img" aria-label={`${v.label} by source`}>
+          <svg viewBox="0 0 160 160" className="block h-full w-full overflow-visible" role="img" aria-label={`${v.label} by type`}>
             <circle cx="80" cy="80" r="62" fill="none" stroke="var(--cb-well)" strokeWidth={20} />
             {segs.map((s, i) => (
               <motion.circle
@@ -1146,40 +1105,40 @@ function Donut({ scope }: { scope: Scope }) {
   );
 }
 
-function DashboardView({ storeName, onGo, toast }: { storeName: string; onGo: (v: View) => void; toast: (t: string) => void }) {
+function DashboardView({ brandName, onGo, toast }: { brandName: string; onGo: (v: View) => void; toast: (t: string) => void }) {
   const [scope, setScope] = useState<Scope>("all");
   const [exported, setExported] = useState(false);
   const k = KPI[scope];
   const r = revenue(scope, "cur");
-  const rev = (r[MONTH] ?? 0) * 1000, prevRev = (r[MONTH - 1] ?? 1) * 1000;
+  const rec = (r[MONTH] ?? 0) * 1000, prevRec = (r[MONTH - 1] ?? 1) * 1000;
   const last3 = [r[MONTH - 2] ?? 0, r[MONTH - 1] ?? 0, r[MONTH] ?? 0];
   const doExport = () => {
-    const label = { all: "overview", online: "online", store: "in-store" }[scope];
+    const label = { all: "everything", online: "subscriptions", store: "refunds" }[scope];
     const rows: (string | number)[][] = [
-      [storeName, `Dashboard export (${label})`], [],
-      ["Key figure", "Value"], ["Active sales", k.active], ["Revenue", rev], ["Units sold", k.units], ["Conversion rate", pct(k.conv, 1)], ["Sales score", k.score], [],
-      ["Month", `Revenue ${YEAR} (USD)`], ...MONTHS.map((m, i) => [m + (i > MONTH ? " (forecast)" : ""), Math.round((r[i] ?? 0) * 1000)]),
+      [brandName, `Dashboard export (${label})`], [],
+      ["Key figure", "Value"], ["Saved this year", k.saved], ["Refunds recovered", k.recovered], ["Active subscriptions", k.subs], ["Success rate", pct(k.success, 0)], ["Recovery score", k.score], [],
+      ["Month", `Recovered ${YEAR} (USD)`], ...MONTHS.map((m, i) => [m + (i > MONTH ? " (projected)" : ""), Math.round((r[i] ?? 0) * 1000)]),
     ];
     const csv = rows.map((row) => row.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(",")).join("\n");
     try {
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
       const a = document.createElement("a");
-      a.href = url; a.download = `corbel-${label}-${YEAR}.csv`; a.click();
+      a.href = url; a.download = `avenor-${label}-${YEAR}.csv`; a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { /* a sandboxed preview may block downloads: the toast still confirms */ }
     setExported(true);
     window.setTimeout(() => setExported(false), 1600);
-    toast(`Exported corbel-${label}-${YEAR}.csv`);
+    toast(`Exported avenor-${label}-${YEAR}.csv`);
   };
   return (
     <div className="flex flex-col gap-4">
       <motion.div className="flex flex-wrap items-center justify-between gap-2.5" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15 }}>
         <div className="max-sm:flex-1 max-sm:[&>div]:w-full">
-          <Segmented tabs label="Sales channel" items={SCOPES} value={scope} onChange={setScope} />
+          <Segmented tabs label="Money source" items={SCOPES} value={scope} onChange={setScope} />
         </div>
         <p className="cb-faint flex items-center gap-1.5 text-[12.5px] max-md:hidden"><Clock size={15} aria-hidden="true" />October {YEAR}, month to date</p>
         <div className="flex gap-2 max-sm:w-full">
-          <button type="button" className="cb-btn max-sm:flex-1" onClick={() => onGo("orders")}><ShoppingCart size={16} aria-hidden="true" />Open orders</button>
+          <button type="button" className="cb-btn max-sm:flex-1" onClick={() => onGo("claims")}><ReceiptText size={16} aria-hidden="true" />Open claims</button>
           <button type="button" className="cb-btn cb-btn-ink max-sm:flex-1" onClick={doExport}>
             <motion.span key={String(exported)} initial={{ scale: 0.72 }} animate={{ scale: 1 }} transition={{ duration: 0.55, ease: BACK }} className="inline-flex">
               {exported ? <Check size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
@@ -1192,22 +1151,22 @@ function DashboardView({ storeName, onGo, toast }: { storeName: string; onGo: (v
       <div className="@container" role="tabpanel" aria-label={SCOPES.find((s) => s.id === scope)?.label}>
         <div className="grid grid-cols-12 gap-4 max-sm:gap-3">
           <section aria-label="Key figures" className="col-span-12 grid grid-cols-2 gap-4 max-sm:gap-2.5 @[760px]:grid-cols-4">
-            <KpiTile i={0} tone="sky" label="Active sales" tip="Value of orders placed but not yet delivered." value={k.active} format={money} delta={k.activeD} more="See orders" onMore={() => onGo("orders")}>
+            <KpiTile i={0} tone="sky" label="Saved this year" tip="Money kept in your pocket: refunds recovered plus cancelled subscriptions you no longer pay." value={k.saved} format={money} delta={k.savedD} more="See claims" onMore={() => onGo("claims")}>
               <MiniBars values={last3} delay={0.45} />
             </KpiTile>
-            <KpiTile i={1} tone="mint" label="Revenue" tip="Revenue this month across the channels shown." value={rev} format={money} delta={(rev - prevRev) / prevRev} more="See orders" onMore={() => onGo("orders")}>
+            <KpiTile i={1} tone="mint" label="Refunds recovered" tip="Cash refunded back to you from merchants this month." value={k.recovered} format={money} delta={k.recoveredD} more="See claims" onMore={() => onGo("claims")}>
               <Spark scope={scope} delay={0.45} />
             </KpiTile>
-            <KpiTile i={2} tone="lemon" label="Units sold" tip="Items sold this month against the monthly target." value={k.units} format={num} delta={k.unitsD} more="See orders" onMore={() => onGo("orders")}>
-              <MiniRing share={Math.min(1, k.units / UNIT_TARGET[scope])} delay={0.45} />
+            <KpiTile i={2} tone="lemon" label="Active subscriptions" tip="Subscriptions Avenor is watching for silent price hikes." value={k.subs} format={num} delta={k.subsD} more="See claims" onMore={() => onGo("claims")}>
+              <MiniRing share={Math.min(1, k.subs / SUBS_TARGET[scope])} delay={0.45} />
             </KpiTile>
-            <KpiTile i={3} tone="coral" label="Conversion rate" tip="Share of visits that end in an order." value={k.conv} format={(n) => pct(n, 1)} delta={k.convD} points more="See orders" onMore={() => onGo("orders")}>
+            <KpiTile i={3} tone="coral" label="Success rate" tip="Share of filed claims that merchants approved." value={k.success} format={(n) => pct(n, 0)} delta={k.successD} points more="See claims" onMore={() => onGo("claims")}>
               <Equaliser values={EQ[scope]} delay={0.45} />
             </KpiTile>
           </section>
 
-          <Land i={1} className="cb-ocean col-span-12 flex flex-col p-5 max-sm:p-4 @[700px]:grid @[700px]:grid-cols-2 @[700px]:items-center @[700px]:gap-x-6 @[1100px]:col-span-4 @[1100px]:flex" label="Sales performance">
-            <header className="mb-3.5 flex min-h-8 items-center @[700px]:col-span-2"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Sales performance <InfoDot text="A score out of 100 from revenue, orders and conversion against plan." /></h2></header>
+          <Land i={1} className="cb-ocean col-span-12 flex flex-col p-5 max-sm:p-4 @[700px]:grid @[700px]:grid-cols-2 @[700px]:items-center @[700px]:gap-x-6 @[1100px]:col-span-4 @[1100px]:flex" label="Recovery score">
+            <header className="mb-3.5 flex min-h-8 items-center @[700px]:col-span-2"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Recovery score <InfoDot text="A score out of 100 from how much Avenor caught, filed and recovered versus what slipped through." /></h2></header>
             <Gauge score={k.score} scoreD={k.scoreD} />
             <div className="flex flex-col @[1100px]:contents">
               <AnimatePresence mode="wait" initial={false}>
@@ -1216,21 +1175,21 @@ function DashboardView({ storeName, onGo, toast }: { storeName: string; onGo: (v
                   <p className="cb-muted text-[12.5px]">{k.note[1]}</p>
                 </motion.div>
               </AnimatePresence>
-              <button type="button" onClick={() => onGo("orders")} className="mt-auto inline-flex items-center gap-1.5 self-start pt-3.5 text-[12.5px] font-semibold underline decoration-[var(--cb-line-2)] underline-offset-[3px] hover:decoration-current">
-                Improve your score <ArrowRight size={14} aria-hidden="true" />
+              <button type="button" onClick={() => onGo("claims")} className="mt-auto inline-flex items-center gap-1.5 self-start pt-3.5 text-[12.5px] font-semibold underline decoration-[var(--cb-line-2)] underline-offset-[3px] hover:decoration-current">
+                Review pending claims <ArrowRight size={14} aria-hidden="true" />
               </button>
             </div>
           </Land>
 
-          <Land i={2} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-8" label="Revenue">
-            <RevenueChart scope={scope} />
+          <Land i={2} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-8" label="Money recovered">
+            <RecoveryChart scope={scope} />
           </Land>
 
-          <Land i={3} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-7" label="Visits by time">
+          <Land i={3} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-7" label="Detections by time">
             <Heatmap scope={scope} />
           </Land>
 
-          <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label="Visits">
+          <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label="Detections by type">
             <Donut scope={scope} />
           </Land>
         </div>
@@ -1239,13 +1198,18 @@ function DashboardView({ storeName, onGo, toast }: { storeName: string; onGo: (v
   );
 }
 
-type OrderTab = "all" | OrderStatus;
-const ORDER_TABS: { id: OrderTab; label: string }[] = [
-  { id: "all", label: "All" }, { id: "pending", label: "Pending" }, { id: "paid", label: "Paid" },
-  { id: "packed", label: "Packed" }, { id: "shipped", label: "Shipped" }, { id: "delivered", label: "Delivered" },
+/* =========================================================================
+   Claims view + sheet
+   ========================================================================= */
+type ClaimTab = "all" | ClaimStatus;
+const CLAIM_TABS: { id: ClaimTab; label: string }[] = [
+  { id: "all", label: "All" }, { id: "DETECTED", label: "Detected" }, { id: "POLICY_CHECKED", label: "Policy checked" },
+  { id: "PENDING_APPROVAL", label: "Pending" }, { id: "SUBMITTED", label: "Submitted" }, { id: "RESOLVED", label: "Resolved" },
 ];
+const TYPE_FILTERS: ("all" | ClaimType)[] = ["all", "PRICE_HIKE", "REFUND", "DUPLICATE", "CANCELLATION"];
+const TYPE_FILTER_LABEL: Record<"all" | ClaimType, string> = { all: "All types", ...TYPE_LABEL };
 
-function StatusDot({ s }: { s: OrderStatus }) {
+function StatusDot({ s }: { s: ClaimStatus }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium">
       <span className="h-2 w-2 rounded-full" style={{ background: STATUS_DOT[s] }} aria-hidden="true" />
@@ -1254,30 +1218,30 @@ function StatusDot({ s }: { s: OrderStatus }) {
   );
 }
 
-function OrdersView({ orders, onOpen }: { orders: Order[]; onOpen: (id: string) => void }) {
-  const [tab, setTab] = useState<OrderTab>("all");
-  const [ch, setCh] = useState<"all" | Channel>("all");
+function ClaimsView({ claims, onOpen }: { claims: Claim[]; onOpen: (id: string) => void }) {
+  const [tab, setTab] = useState<ClaimTab>("all");
+  const [ty, setTy] = useState<"all" | ClaimType>("all");
   const [q, setQ] = useState("");
   const counts = useMemo(() => {
-    const c: Partial<Record<OrderTab, number>> = { all: orders.length };
-    FLOW.forEach((s) => { c[s] = orders.filter((o) => o.status === s).length; });
+    const c: Partial<Record<ClaimTab, number>> = { all: claims.length };
+    (["DETECTED", "POLICY_CHECKED", "PENDING_APPROVAL", "SUBMITTED", "RESOLVED"] as ClaimStatus[]).forEach((s) => { c[s] = claims.filter((x) => x.status === s).length; });
     return c;
-  }, [orders]);
-  const shown = orders.filter((o) =>
-    (tab === "all" || o.status === tab) && (ch === "all" || o.channel === ch) &&
-    (!q.trim() || `${o.id} ${o.customer} ${o.city}`.toLowerCase().includes(q.trim().toLowerCase().replace(/^#/, ""))));
-  const open = orders.filter(isOpen);
-  const week = orders.filter((o) => o.placed < 7 * 1440);
-  const weekRev = week.reduce((s, o) => s + orderTotal(o), 0);
+  }, [claims]);
+  const shown = claims.filter((c) =>
+    (tab === "all" || c.status === tab) && (ty === "all" || c.type === ty) &&
+    (!q.trim() || `${c.id} ${c.merchant} ${TYPE_LABEL[c.type]}`.toLowerCase().includes(q.trim().toLowerCase())));
+  const pending = claims.filter((c) => c.status === "PENDING_APPROVAL");
+  const resolved = claims.filter((c) => c.status === "RESOLVED");
+  const openAmt = claims.filter(isOpen).reduce((s, c) => s + c.amount, 0);
   const stats = [
-    { label: "Open orders", value: open.length, f: num, meta: `${money(open.reduce((s, o) => s + orderTotal(o), 0))} waiting to ship` },
-    { label: "Ready to ship", value: orders.filter((o) => o.status === "packed").length, f: num, meta: "Packed and labelled" },
-    { label: "Sales, last 7 days", value: weekRev, f: money, meta: `${week.length} orders` },
-    { label: "Average order", value: weekRev / Math.max(1, week.length), f: money2, meta: "Online and in store" },
+    { label: "Pending your approval", value: pending.length, f: num, meta: `${money(pending.reduce((s, c) => s + c.amount, 0))} awaiting a decision` },
+    { label: "Open claims", value: claims.filter(isOpen).length, f: num, meta: `${money(openAmt)} in flight` },
+    { label: "Resolved this month", value: resolved.length, f: num, meta: `${money(resolved.reduce((s, c) => s + c.amount, 0))} recovered` },
+    { label: "Average claim", value: avgRefund(claims), f: money2, meta: "Across all merchants" },
   ];
   return (
     <div className="flex flex-col gap-4">
-      <section aria-label="Order figures" className="grid grid-cols-2 gap-4 max-sm:gap-2.5 xl:grid-cols-4">
+      <section aria-label="Claim figures" className="grid grid-cols-2 gap-4 max-sm:gap-2.5 xl:grid-cols-4">
         {stats.map((s, i) => (
           <motion.div
             key={s.label}
@@ -1296,79 +1260,75 @@ function OrdersView({ orders, onOpen }: { orders: Order[]; onOpen: (id: string) 
       <motion.div className="grid gap-3" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.3 }}>
         <div className="cb-noscroll -m-[3px] overflow-x-auto p-[3px]">
           <div className="min-w-max">
-            <Segmented tabs label="Order status" items={ORDER_TABS} value={tab} onChange={setTab} counts={counts} />
+            <Segmented tabs label="Claim status" items={CLAIM_TABS} value={tab} onChange={setTab} counts={counts} />
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Channel">
-            {([["all", "All channels"], ["online", "Online"], ["store", "In store"]] as const).map(([id, label]) => (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Claim type">
+            {TYPE_FILTERS.map((id) => (
               <button
                 key={id}
                 type="button"
-                aria-pressed={ch === id}
-                onClick={() => setCh(id)}
-                className={`h-8 rounded-full px-[13px] text-[12.5px] font-semibold transition-colors ${ch === id ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"}`}
+                aria-pressed={ty === id}
+                onClick={() => setTy(id)}
+                className={`h-8 rounded-full px-[13px] text-[12.5px] font-semibold transition-colors ${ty === id ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"}`}
               >
-                {label}
+                {TYPE_FILTER_LABEL[id]}
               </button>
             ))}
           </div>
           <label className="relative ml-auto min-w-0 flex-[1_1_220px] sm:max-w-[320px]">
-            <span className="sr-only">Search orders</span>
+            <span className="sr-only">Search claims</span>
             <Search size={16} className="cb-faint pointer-events-none absolute left-[13px] top-1/2 -translate-y-1/2" aria-hidden="true" />
-            <input className="cb-input rounded-full pl-9 max-md:text-base" placeholder="Order, customer or city" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="cb-input rounded-full pl-9 max-md:text-base" placeholder="Claim, merchant or type" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
         </div>
       </motion.div>
 
-      <Land i={4} className="cb-pane overflow-hidden" label="Orders">
+      <Land i={4} className="cb-pane overflow-hidden" label="Claims">
         <div className="cb-scroll overflow-x-auto">
           <table className="w-full border-collapse text-[13.5px]">
             <thead>
               <tr className="cb-muted bg-[var(--cb-surface-2)] text-left text-xs">
-                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-5 pr-3.5 font-semibold max-sm:pl-4">Order</th>
-                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold">Customer</th>
-                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold max-md:hidden">Placed</th>
-                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold max-lg:hidden">Channel</th>
-                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 text-right font-semibold max-md:hidden">Items</th>
-                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 text-right font-semibold">Total</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-5 pr-3.5 font-semibold max-sm:pl-4">Claim</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold">Merchant</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold max-md:hidden">Detected</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 font-semibold max-lg:hidden">Type</th>
+                <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] px-3.5 py-2.5 text-right font-semibold">Amount</th>
                 <th scope="col" className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-3.5 pr-5 font-semibold max-sm:hidden">Status</th>
               </tr>
             </thead>
-            <tbody key={`${tab}-${ch}`}>
-              {shown.map((o, i) => (
+            <tbody key={`${tab}-${ty}`}>
+              {shown.map((c, i) => (
                 <motion.tr
-                  key={o.id}
+                  key={c.id}
                   tabIndex={0}
-                  aria-label={`Order ${o.id}, ${o.customer}, ${STATUS_LABEL[o.status]}`}
-                  onClick={() => onOpen(o.id)}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(o.id); } }}
+                  aria-label={`Claim ${c.id}, ${c.merchant}, ${STATUS_LABEL[c.status]}`}
+                  onClick={() => onOpen(c.id)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.id); } }}
                   className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0 focus-visible:outline-offset-[-2px]"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1], delay: Math.min(i, 10) * 0.035 + 0.1 }}
                 >
-                  <td className="h-[52px] whitespace-nowrap py-1.5 pl-5 pr-3.5 font-semibold tracking-[.01em] max-sm:pl-4">{o.id}</td>
+                  <td className="h-[52px] whitespace-nowrap py-1.5 pl-5 pr-3.5 font-semibold tracking-[.01em] max-sm:pl-4">{c.id}</td>
                   <td className="whitespace-nowrap px-3.5 py-1.5">
                     <span className="flex items-center gap-2.5 leading-[1.3]">
-                      <Avatar m={{ initials: initialsOf(o.customer), name: o.customer, hue: o.hue }} size={28} />
-                      <span className="min-w-0"><b className="block font-semibold">{o.customer}</b><small className="cb-faint block text-xs">{o.city}</small></span>
+                      <span className="cb-thumb h-8 w-8 rounded-[10px] text-[12px]" style={{ ["--h" as string]: String(c.hue) } as CSSProperties} aria-hidden="true">{initialsOf(c.merchant)}</span>
+                      <span className="min-w-0"><b className="block font-semibold">{c.merchant}</b><small className="cb-faint block text-xs md:hidden">{TYPE_LABEL[c.type]}</small></span>
                     </span>
                   </td>
-                  <td className="cb-muted whitespace-nowrap px-3.5 py-1.5 max-md:hidden">{relTime(o.placed)}</td>
-                  <td className="whitespace-nowrap px-3.5 py-1.5 max-lg:hidden">
-                    <span className="cb-muted inline-flex items-center gap-1.5">{o.channel === "online" ? <Globe size={15} aria-hidden="true" /> : <Store size={15} aria-hidden="true" />}{o.channel === "online" ? "Online" : "In store"}</span>
-                  </td>
-                  <td className="whitespace-nowrap px-3.5 py-1.5 text-right max-md:hidden">{itemsOf(o)}</td>
-                  <td className="whitespace-nowrap px-3.5 py-1.5 text-right font-semibold">{money2(orderTotal(o))}<span className="block text-left sm:hidden"><StatusDot s={o.status} /></span></td>
-                  <td className="whitespace-nowrap py-1.5 pl-3.5 pr-5 max-sm:hidden"><StatusDot s={o.status} /></td>
+                  <td className="cb-muted whitespace-nowrap px-3.5 py-1.5 max-md:hidden">{relTime(c.detected)}</td>
+                  <td className="whitespace-nowrap px-3.5 py-1.5 max-lg:hidden"><span className="cb-muted">{TYPE_LABEL[c.type]}</span></td>
+                  <td className="whitespace-nowrap px-3.5 py-1.5 text-right font-semibold">{money(c.amount)}<span className="block text-left sm:hidden"><StatusDot s={c.status} /></span></td>
+                  <td className="whitespace-nowrap py-1.5 pl-3.5 pr-5 max-sm:hidden"><StatusDot s={c.status} /></td>
                 </motion.tr>
               ))}
             </tbody>
           </table>
           {!shown.length && (
             <div className="cb-muted grid place-items-center gap-1.5 px-4 py-14 text-center">
-              <b className="font-semibold text-[var(--cb-text)]">No orders here</b>
+              <b className="font-semibold text-[var(--cb-text)]">No claims here</b>
               <span>Try another status or clear the search.</span>
             </div>
           )}
@@ -1417,79 +1377,101 @@ function Sheet({ open, onClose, title, children, footer }: { open: boolean; onCl
   );
 }
 
-function OrderSheet({ order, onClose, onAdvance }: { order: Order | null; onClose: () => void; onAdvance: (id: string) => void }) {
-  const [held, setHeld] = useState<Order | null>(order);
-  useEffect(() => { if (order) setHeld(order); }, [order]);
-  const o = order ?? held;
-  const reach = o ? FLOW.indexOf(o.status) : 0;
-  const next = o ? FLOW[reach + 1] : undefined;
+function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim: Claim | null; onClose: () => void; onApprove: (id: string) => void; onReject: (id: string) => void; onAdvance: (id: string) => void }) {
+  const [held, setHeld] = useState<Claim | null>(claim);
+  useEffect(() => { if (claim) setHeld(claim); }, [claim]);
+  const c = claim ?? held;
+  const rejected = c?.status === "REJECTED";
+  const reach = c ? (rejected ? 1 : FLOW.indexOf(c.status)) : 0;
+  let footer: ReactNode = null;
+  if (c) {
+    if (c.status === "PENDING_APPROVAL") {
+      footer = (
+        <>
+          <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm" onClick={() => onReject(c.id)}>Reject</button>
+          <button type="button" className="cb-btn cb-btn-up" onClick={() => onApprove(c.id)}><Check size={16} aria-hidden="true" />Approve &amp; file</button>
+        </>
+      );
+    } else if (c.status === "DETECTED" || c.status === "POLICY_CHECKED") {
+      footer = <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(c.id)}>{c.status === "DETECTED" ? "Run policy check" : "Send for approval"}</button>;
+    } else if (c.status === "SUBMITTED") {
+      footer = <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(c.id)}>Mark resolved</button>;
+    } else {
+      footer = <button type="button" className="cb-btn cb-btn-ink" onClick={onClose}>Done</button>;
+    }
+  }
   return (
-    <Sheet
-      open={!!order}
-      onClose={onClose}
-      title={o ? `Order ${o.id}` : "Order"}
-      footer={o && (next ? (
-        <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(o.id)}>Mark as {STATUS_LABEL[next].toLowerCase()}</button>
-      ) : (
-        <button type="button" className="cb-btn cb-btn-ink" onClick={onClose}>Done</button>
-      ))}
-    >
-      {o && (
+    <Sheet open={!!claim} onClose={onClose} title={c ? `Claim ${c.id}` : "Claim"} footer={footer}>
+      {c && (
         <>
           <div className="cb-faint flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
-            <StatusDot s={o.status} /><span>Placed {relTime(o.placed)}</span>
-            <span className="inline-flex items-center gap-1.5">{o.channel === "online" ? <Globe size={14} aria-hidden="true" /> : <Store size={14} aria-hidden="true" />}{o.channel === "online" ? "Online" : "In store"}</span>
+            <StatusDot s={c.status} /><span>Detected {relTime(c.detected)}</span>
+            <span className="inline-flex items-center gap-1.5">{TYPE_LABEL[c.type]}</span>
           </div>
-          <ol className="relative m-0 grid list-none grid-cols-5 p-0" aria-label={`Fulfilment: ${STATUS_LABEL[o.status]}`}>
-            <span className="cb-well absolute left-[10%] right-[10%] top-[13px] h-[3px] rounded-full" aria-hidden="true">
-              <motion.span className="block h-full origin-left rounded-full bg-[var(--cb-primary)]" initial={{ scaleX: 0 }} animate={{ scaleX: reach / 4 }} transition={{ duration: 0.8, ease: EXPO, delay: 0.25 }} />
-            </span>
-            {FLOW.map((s, i) => {
-              const done = i <= reach;
-              return (
-                <li key={s} className="relative grid justify-items-center gap-1.5 text-center" aria-current={i === reach ? "step" : undefined}>
-                  <motion.span
-                    className={`grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold ${done ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "bg-[var(--cb-surface)] shadow-[inset_0_0_0_1.5px_var(--cb-line-2)] cb-faint"}`}
-                    initial={false}
-                    animate={{ scale: i === reach ? [0.7, 1.12, 1] : 1 }}
-                    transition={{ duration: 0.6, ease: BACK, delay: 0.25 + i * 0.08 }}
-                  >
-                    {done ? <Check size={14} strokeWidth={2.6} aria-hidden="true" /> : i + 1}
-                  </motion.span>
-                  <span className={`text-[11px] ${i === reach ? "font-semibold" : "cb-faint"}`}>{STATUS_LABEL[s]}</span>
-                </li>
-              );
-            })}
-          </ol>
-          <section className="grid gap-3 border-t border-[var(--cb-line)] pt-[18px]" aria-label="Items">
-            <h3 className="text-[15px] font-semibold">Items</h3>
-            <ul className="m-0 grid list-none gap-3 p-0">
-              {o.lines.map((l) => (
-                <li key={l.name} className="flex items-center gap-3">
-                  <span className="cb-thumb h-10 w-10 rounded-xl text-[13px]" style={{ ["--h" as string]: String(l.hue) } as CSSProperties} aria-hidden="true">{initialsOf(l.name)}</span>
-                  <span className="min-w-0 flex-1"><b className="block truncate font-semibold">{l.name}</b><small className="cb-faint text-xs">{l.qty} × {money2(l.price)}</small></span>
-                  <b className="font-semibold">{money2(l.qty * l.price)}</b>
-                </li>
-              ))}
-            </ul>
-            <dl className="m-0 grid gap-1.5 text-[13.5px]">
-              <div className="cb-muted flex justify-between"><dt>Subtotal</dt><dd className="m-0">{money2(subtotal(o))}</dd></div>
-              <div className="cb-muted flex justify-between"><dt>Shipping</dt><dd className="m-0">{shippingOf(o) ? money2(shippingOf(o)) : "Free"}</dd></div>
-              <div className="flex justify-between border-t border-dashed border-[var(--cb-line-2)] pt-2 text-[15px] font-semibold"><dt>Total</dt><dd className="m-0">{money2(orderTotal(o))}</dd></div>
-            </dl>
+
+          <div className="flex items-center gap-3">
+            <span className="cb-thumb h-11 w-11 rounded-[13px] text-[14px]" style={{ ["--h" as string]: String(c.hue) } as CSSProperties} aria-hidden="true">{initialsOf(c.merchant)}</span>
+            <div className="min-w-0">
+              <b className="block text-[17px] font-bold tracking-[-0.01em]">{c.merchant}</b>
+              <span className="cb-faint text-[12.5px]">Estimated value <b className="text-[var(--cb-text)]">{money(c.amount)}</b></span>
+            </div>
+          </div>
+
+          {rejected ? (
+            <div className="flex items-start gap-2.5 rounded-[14px] bg-[var(--cb-down-soft)] p-3.5 text-[13px]" style={{ color: "var(--cb-down)" }}>
+              <TriangleAlert size={16} className="mt-px flex-none" aria-hidden="true" />
+              <span><b className="font-semibold">Not eligible.</b> The policy did not support this claim, so Avenor did not file it.</span>
+            </div>
+          ) : (
+            <ol className="relative m-0 grid list-none grid-cols-5 p-0" aria-label={`Progress: ${STATUS_LABEL[c.status]}`}>
+              <span className="cb-well absolute left-[10%] right-[10%] top-[13px] h-[3px] rounded-full" aria-hidden="true">
+                <motion.span className="block h-full origin-left rounded-full bg-[var(--cb-primary)]" initial={{ scaleX: 0 }} animate={{ scaleX: Math.max(0, reach) / 4 }} transition={{ duration: 0.8, ease: EXPO, delay: 0.25 }} />
+              </span>
+              {FLOW.map((s, i) => {
+                const done = i <= reach;
+                return (
+                  <li key={s} className="relative grid justify-items-center gap-1.5 text-center" aria-current={i === reach ? "step" : undefined}>
+                    <motion.span
+                      className={`grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold ${done ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "bg-[var(--cb-surface)] shadow-[inset_0_0_0_1.5px_var(--cb-line-2)] cb-faint"}`}
+                      initial={false}
+                      animate={{ scale: i === reach ? [0.7, 1.12, 1] : 1 }}
+                      transition={{ duration: 0.6, ease: BACK, delay: 0.25 + i * 0.08 }}
+                    >
+                      {done ? <Check size={14} strokeWidth={2.6} aria-hidden="true" /> : i + 1}
+                    </motion.span>
+                    <span className={`text-[10.5px] leading-tight ${i === reach ? "font-semibold" : "cb-faint"}`}>{STATUS_LABEL[s]}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+
+          <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-[18px]" aria-label="What happened">
+            <h3 className="text-[15px] font-semibold">What Avenor found</h3>
+            <p className="cb-muted text-[13px] leading-[1.5]">{c.detail}</p>
           </section>
-          <section className="grid grid-cols-2 gap-3" aria-label="Delivery and payment">
-            <div className="cb-well rounded-[14px] p-3.5"><h3 className="cb-faint mb-1 text-xs font-semibold">{o.channel === "store" ? "Pickup" : "Ship to"}</h3><p className="text-[13px]">{o.customer}<br />{o.address}</p></div>
-            <div className="cb-well rounded-[14px] p-3.5"><h3 className="cb-faint mb-1 text-xs font-semibold">Payment</h3><p className="text-[13px]">{o.payment}<br /><span className="cb-muted">{o.status === "pending" ? "Authorised, not captured" : "Captured"}</span></p></div>
-          </section>
+
+          {c.citation ? (
+            <section className="grid gap-2.5" aria-label="Policy citation">
+              <h3 className="flex items-center gap-1.5 text-[15px] font-semibold"><ShieldCheck size={16} aria-hidden="true" className="text-[var(--cb-primary-ink)]" />Grounded in policy</h3>
+              <blockquote className="cb-well rounded-[14px] border-l-[3px] border-[var(--cb-primary)] p-3.5 text-[13px] italic leading-[1.5]">“{c.citation}”</blockquote>
+              <p className="cb-faint text-[12px]">Avenor only files a claim the merchant&apos;s own policy supports — and shows you the exact clause.</p>
+            </section>
+          ) : (
+            <section className="grid gap-2.5" aria-label="Policy citation">
+              <h3 className="flex items-center gap-1.5 text-[15px] font-semibold"><ShieldCheck size={16} aria-hidden="true" className="text-[var(--cb-faint)]" />Policy check pending</h3>
+              <p className="cb-faint text-[13px]">Avenor hasn&apos;t verified this against the merchant&apos;s policy yet. Run the policy check to see the grounding clause.</p>
+            </section>
+          )}
+
           <section className="grid gap-3 border-t border-[var(--cb-line)] pt-[18px]" aria-label="Activity">
             <h3 className="text-[15px] font-semibold">Activity</h3>
             <ol className="m-0 grid list-none gap-3 p-0">
               <AnimatePresence initial={false}>
-                {[...o.history].reverse().map((h) => (
+                {[...c.history].reverse().map((h) => (
                   <motion.li key={h.status} layout className="flex gap-3" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
                     <span className="mt-1.5 h-2 w-2 flex-none rounded-full" style={{ background: STATUS_DOT[h.status] }} aria-hidden="true" />
-                    <span className="grid"><b className="text-[13.5px] font-semibold">{h.status === "pending" ? "Order placed" : `Marked as ${STATUS_LABEL[h.status].toLowerCase()}`}</b><small className="cb-faint text-xs">{relTime(h.ago)} · {h.by}</small></span>
+                    <span className="grid"><b className="text-[13.5px] font-semibold">{STATUS_LABEL[h.status]}</b><small className="cb-faint text-xs">{relTime(h.ago)} · {h.by}</small></span>
                   </motion.li>
                 ))}
               </AnimatePresence>
@@ -1501,50 +1483,47 @@ function OrderSheet({ order, onClose, onAdvance }: { order: Order | null; onClos
   );
 }
 
-type View = "dashboard" | "orders" | "settings";
+type View = "dashboard" | "claims" | "settings";
 
 interface NavItem { id: View; label: string; icon: LucideIcon }
 const PAGES: Record<View, NavItem> = {
   dashboard: { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
-  orders: { id: "orders", label: "Orders", icon: ShoppingCart },
+  claims: { id: "claims", label: "Claims", icon: ReceiptText },
   settings: { id: "settings", label: "Settings", icon: Settings },
 };
-const TITLES: Record<View, string> = { dashboard: "Dashboard", orders: "Orders", settings: "Settings" };
+const TITLES: Record<View, string> = { dashboard: "Dashboard", claims: "Claims", settings: "Settings" };
 
-export default function CorbelDashboard({
-  storeName: storeProp = "Corbel Supply Co.",
-  ownerName: ownerProp = "Mara Reyes",
+export default function AvenorDashboard({
+  brandName: brandProp = "Avenor",
+  userName: userProp = "Alex Morgan",
   palette: paletteProp = "ocean",
   theme: themeProp = "light",
   className = "",
-}: CorbelDashboardProps) {
-  const reduce = useReducedMotion();
+}: AvenorDashboardProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  const [theme, setTheme] = useState<CorbelTheme>(themeProp);
-  const [palette] = useState<CorbelPalette>(paletteProp);
-  const [ownerName] = useState(ownerProp);
-  const [storeName] = useState(storeProp);
+  const [theme, setTheme] = useState<AvenorTheme>(themeProp);
+  const [palette] = useState<AvenorPalette>(paletteProp);
+  const [userName] = useState(userProp);
+  const [brandName] = useState(brandProp);
   const [view, setView] = useState<View>("dashboard");
-  const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
-  const [openOrder, setOpenOrder] = useState<string | null>(null);
+  const [claims, setClaims] = useState<Claim[]>(SEED_CLAIMS);
+  const [openClaim, setOpenClaim] = useState<string | null>(null);
   const [bell, setBell] = useState(false);
   const [unread, setUnread] = useState<Set<string>>(() => new Set(["n1", "n2", "n3"]));
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
-  const [live, setLive] = useState(1284);
+  const [live, setLive] = useState(38);
 
   const team: Member[] = useMemo(() => [
-    { initials: initialsOf(ownerName) || "MR", name: ownerName, hue: 206 },
-    { initials: "JO", name: "Jonah Okafor", hue: 162 },
+    { initials: initialsOf(userName) || "AM", name: userName, hue: 206 },
+    { initials: "JO", name: "Jordan Okafor", hue: 162 },
     { initials: "AP", name: "Ana Petrova", hue: 12 },
-    { initials: "LT", name: "Leo Tanaka", hue: 181 },
-    { initials: "PS", name: "Priya Shah", hue: 330 },
-  ], [ownerName]);
+  ], [userName]);
 
   useEffect(() => {
     let seed = 172;
     const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-    const t = window.setInterval(() => setLive((n) => Math.max(1110, Math.min(1490, n + Math.round((rand() - 0.46) * 42)))), 2600);
+    const t = window.setInterval(() => setLive((n) => Math.max(34, Math.min(44, n + Math.round((rand() - 0.5) * 2)))), 3200);
     return () => window.clearInterval(t);
   }, []);
 
@@ -1562,16 +1541,24 @@ export default function CorbelDashboard({
 
   const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
 
+  const setStatus = useCallback((id: string, next: ClaimStatus, by: string, note?: string) => {
+    setClaims((cs) => cs.map((c) => (c.id === id ? { ...c, status: next, history: [...c.history, { status: next, ago: 0, by }] } : c)));
+    if (note) window.setTimeout(() => toast(note), 0);
+  }, [toast]);
+
+  const approve = (id: string) => {
+    // Mirror the backend: approve -> SUBMITTED, then the executor resolves it.
+    setStatus(id, "SUBMITTED", "You", "Approved — filing with the merchant…");
+    window.setTimeout(() => setStatus(id, "RESOLVED", "Merchant", "Resolved — the merchant accepted the claim."), 1400);
+    setOpenClaim(null);
+  };
+  const reject = (id: string) => { setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null); };
   const advance = (id: string) => {
-    let label = "";
-    setOrders((os) => os.map((o) => {
-      if (o.id !== id) return o;
-      const next = FLOW[FLOW.indexOf(o.status) + 1];
-      if (!next) return o;
-      label = STATUS_LABEL[next].toLowerCase();
-      return { ...o, status: next, history: [...o.history, { status: next, ago: 0, by: ownerName }] };
-    }));
-    window.setTimeout(() => { if (label) toast(`Order ${id} marked as ${label}`); }, 0);
+    const c = claims.find((x) => x.id === id);
+    if (!c) return;
+    const next = FLOW[FLOW.indexOf(c.status) + 1];
+    if (!next) return;
+    setStatus(id, next, next === "RESOLVED" ? "Merchant" : "Avenor", `Moved to ${STATUS_LABEL[next].toLowerCase()}.`);
   };
 
   useEffect(() => {
@@ -1583,13 +1570,13 @@ export default function CorbelDashboard({
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("pointerdown", onDown); };
   }, [bell]);
 
-  const openOrders = orders.filter(isOpen).length;
+  const pendingN = claims.filter((c) => c.status === "PENDING_APPROVAL").length;
   const me = team[0];
   const unreadN = unread.size;
 
-  const TABS: View[] = ["dashboard", "orders", "settings"];
+  const TABS: View[] = ["dashboard", "claims", "settings"];
   const curTab = TABS.includes(view) ? view : null;
-  const tabItems: PillItem<View>[] = TABS.map((id) => ({ id, label: PAGES[id].label, count: id === "orders" ? openOrders : undefined }));
+  const tabItems: PillItem<View>[] = TABS.map((id) => ({ id, label: PAGES[id].label, count: id === "claims" ? pendingN : undefined }));
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1605,7 +1592,7 @@ export default function CorbelDashboard({
         <div className="relative mx-auto flex w-full max-w-[100rem] flex-col lg:h-full">
           <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
             <motion.nav
-              aria-label="Workspace and tools"
+              aria-label="Primary"
               data-cb-bell=""
               className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2 [.cb[data-theme=dark]_&]:shadow-[inset_0_0_0_1px_var(--cb-line),0_20px_40px_-18px_rgba(0,0,0,.6)] [.cb[data-theme=dark]_&]:backdrop-blur-[18px]"
               initial={{ opacity: 0, scale: 0.9 }}
@@ -1613,9 +1600,9 @@ export default function CorbelDashboard({
               transition={{ duration: 0.7, ease: EXPO, delay: 0.1 }}
             >
               <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined} aria-label="Dashboard" className="cb-dock-btn"><Logo className="h-[18px] w-[18px]" /></button>
-              <button type="button" onClick={() => go("orders")} aria-current={view === "orders" ? "page" : undefined} aria-label={`Orders, ${openOrders} open`} className="cb-dock-btn">
-                <ShoppingCart size={18} aria-hidden="true" />
-                {openOrders > 0 && <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{openOrders}</span>}
+              <button type="button" onClick={() => go("claims")} aria-current={view === "claims" ? "page" : undefined} aria-label={`Claims, ${pendingN} pending`} className="cb-dock-btn">
+                <ReceiptText size={18} aria-hidden="true" />
+                {pendingN > 0 && <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{pendingN}</span>}
               </button>
               <button type="button" onClick={() => go("settings")} aria-current={view === "settings" ? "page" : undefined} aria-label="Settings" className="cb-dock-btn"><Settings size={18} aria-hidden="true" /></button>
               <span className="mx-1 my-2.5 w-px bg-white/15 lg:mx-2.5 lg:my-1 lg:h-px lg:w-auto" aria-hidden="true" />
@@ -1671,26 +1658,19 @@ export default function CorbelDashboard({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, ease: EXPO }}
           >
-            <button type="button" onClick={() => go("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left" aria-label={`${storeName}: dashboard`}>
+            <button type="button" onClick={() => go("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left" aria-label={`${brandName}: dashboard`}>
               <span className="grid h-10 w-10 flex-none place-items-center rounded-[13px] bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"><Logo className="h-5 w-5" /></span>
               <span className="grid min-w-0 leading-[1.2]">
-                <b className="truncate text-[17px] font-bold tracking-[-0.02em] max-md:text-[15px]">{storeName}</b>
-                <small className="cb-muted whitespace-nowrap text-xs max-xl:hidden">Online and two shops</small>
+                <b className="truncate text-[17px] font-bold tracking-[-0.02em] max-md:text-[15px]">{brandName}</b>
+                <small className="cb-muted whitespace-nowrap text-xs max-xl:hidden">Subscriptions &amp; refunds, on autopilot</small>
               </span>
             </button>
             <div className="relative hidden min-w-0 justify-self-center lg:block">
-              <PillTabs<View>
-                variant="ink"
-                label="Primary"
-                value={curTab}
-                onSelect={(v) => go(v)}
-                items={tabItems}
-              />
+              <PillTabs<View> variant="ink" label="Primary" value={curTab} onSelect={(v) => go(v)} items={tabItems} />
             </div>
             <div className="flex items-center gap-2.5 justify-self-end">
-              <div className="flex px-1 max-xl:hidden" aria-label="Team online: 4 people" role="img">
-                {team.slice(0, 3).map((m, i) => <span key={m.initials} className="relative -ml-1.5 first:ml-0" style={{ zIndex: 4 - i }}><Avatar m={m} size={28} ring /></span>)}
-                <span className="relative -ml-1.5 grid h-7 w-7 place-items-center rounded-full bg-[var(--cb-glass-3)] text-[11px] font-bold shadow-[0_0_0_2px_var(--cb-bg)] cb-muted">+2</span>
+              <div className="flex px-1 max-xl:hidden" aria-label="Household members" role="img">
+                {team.map((m, i) => <span key={m.initials} className="relative -ml-1.5 first:ml-0" style={{ zIndex: 4 - i }}><Avatar m={m} size={28} ring /></span>)}
               </div>
               {me && <span className="grid h-11 w-11 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]" title={me.name}><Avatar m={me} size={38} /><span className="sr-only">Signed in as {me.name}</span></span>}
             </div>
@@ -1699,22 +1679,22 @@ export default function CorbelDashboard({
           <main ref={mainRef} className="cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pl-[104px] lg:pr-7">
             <div className="mb-5 flex min-h-12 flex-wrap items-center gap-x-[clamp(20px,2.4vw,36px)] gap-y-3 max-md:mb-4">
               <RiseTitle key={view} text={TITLES[view]} />
-              <div className="ml-auto inline-flex h-[34px] items-center gap-[7px] rounded-full bg-[var(--cb-mint)] pl-3 pr-[13px] text-[13.5px] font-semibold text-[#14202a] [.cb[data-palette=mono][data-theme=dark]_&]:bg-[var(--cb-glass-2)] [.cb[data-palette=mono][data-theme=dark]_&]:text-[var(--cb-text)] [.cb[data-palette=mono]:not([data-theme=dark])_&]:shadow-[inset_0_0_0_1px_var(--cb-line)]" title="Shoppers on the website and in the two stores right now">
+              <div className="ml-auto inline-flex h-[34px] items-center gap-[7px] rounded-full bg-[var(--cb-mint)] pl-3 pr-[13px] text-[13.5px] font-semibold text-[#14202a]" title="Subscriptions Avenor is watching right now">
                 <span className="cb-ping relative h-[7px] w-[7px] rounded-full bg-current" aria-hidden="true" />
                 <Odometer value={live} />
-                <span className="sr-only">{num(live)} shoppers live now</span>
-                <span className="font-medium max-md:hidden">live now</span>
+                <span className="sr-only">{num(live)} subscriptions watched</span>
+                <span className="font-medium max-md:hidden">watched</span>
               </div>
             </div>
 
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={view} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
-                {view === "dashboard" && <DashboardView storeName={storeName} onGo={go} toast={toast} />}
-                {view === "orders" && <OrdersView orders={orders} onOpen={setOpenOrder} />}
+                {view === "dashboard" && <DashboardView brandName={brandName} onGo={go} toast={toast} />}
+                {view === "claims" && <ClaimsView claims={claims} onOpen={setOpenClaim} />}
                 {view === "settings" && (
                   <div className="cb-pane grid place-items-center gap-2 p-16 text-center">
                     <h2 className="text-lg font-semibold">Settings</h2>
-                    <p className="cb-muted text-[13.5px]">Settings will live here.</p>
+                    <p className="cb-muted text-[13.5px]">Account, connected banks and notification preferences will live here.</p>
                   </div>
                 )}
               </motion.div>
@@ -1722,7 +1702,7 @@ export default function CorbelDashboard({
           </main>
         </div>
 
-        <OrderSheet order={orders.find((o) => o.id === openOrder) ?? null} onClose={() => setOpenOrder(null)} onAdvance={advance} />
+        <ClaimSheet claim={claims.find((c) => c.id === openClaim) ?? null} onClose={() => setOpenClaim(null)} onApprove={approve} onReject={reject} onAdvance={advance} />
 
         <div className="pointer-events-none fixed inset-x-3 bottom-[92px] z-[90] grid justify-items-center gap-2 lg:bottom-[18px]" role="status" aria-live="polite">
           <AnimatePresence>
