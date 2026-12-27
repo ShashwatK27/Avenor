@@ -22,8 +22,33 @@ from .verifier import verify_and_advance
 
 
 @shared_task
-def verify_claim_task(claim_id: int, situation: str = "") -> dict:
-    """Run the Policy Verifier on one claim, in the background."""
+def run_detection_task(user_id: int | None = None, auto_verify: bool = True) -> dict:
+    """Scan for price hikes (optionally for one user) and open claims. For each
+    NEW claim, immediately queue the Policy Verifier so the pipeline runs itself
+    all the way to PENDING_APPROVAL — the human only has to approve/reject.
+
+    This is what makes Avenor autonomous: the charge webhook fires this, so a
+    single incoming charge can surface a fully-verified, cited claim on its own."""
+    from .detection import detect_price_hikes
+
+    results = detect_price_hikes(user_id)
+    new_ids = [r["id"] for r in results if r["created"]]
+    if auto_verify:
+        for claim_id in new_ids:
+            verify_claim_task.delay(claim_id, "")
+    return {"detected": len(results), "created": new_ids}
+
+
+@shared_task(bind=True, max_retries=5, default_retry_delay=20)
+def verify_claim_task(self, claim_id: int, situation: str = "") -> dict:
+    """Run the Policy Verifier on one claim, in the background.
+
+    The Gemini free tier is flaky (503 "high demand"). llm.py already does a
+    few fast in-call retries; on top of that we retry the whole task at the
+    Celery level with spaced backoff (20s, 40s, 60s, ... up to 5 times) so a
+    transient outage self-heals instead of stranding the claim at DETECTED.
+    The claim is left DETECTED on failure, so a manual "Run policy check"
+    (or the next retry) can pick it up again."""
     try:
         claim = Claim.objects.get(pk=claim_id)
     except Claim.DoesNotExist:
@@ -34,7 +59,13 @@ def verify_claim_task(claim_id: int, situation: str = "") -> dict:
     if claim.status != Claim.Status.DETECTED:
         return {"skipped": f"claim {claim_id} is already {claim.status}"}
 
-    verdict = verify_and_advance(claim, situation)
+    try:
+        verdict = verify_and_advance(claim, situation)
+    except Exception as exc:  # noqa: BLE001 — transient LLM/network failures
+        # Re-raise a simple, picklable error for Celery's retry machinery.
+        countdown = min(60, 20 * (self.request.retries + 1))
+        raise self.retry(exc=RuntimeError(f"verify failed: {exc}"), countdown=countdown)
+
     return {"claim_id": claim_id, "final_status": claim.status,
             "eligible": verdict.get("eligible")}
 

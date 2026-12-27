@@ -33,7 +33,7 @@ from .serializers import (
     SubscriptionSerializer,
     TransactionSerializer,
 )
-from .tasks import submit_claim_task, verify_claim_task
+from .tasks import run_detection_task, submit_claim_task, verify_claim_task
 
 
 class OwnedByUserMixin:
@@ -62,6 +62,21 @@ class TransactionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
 class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     queryset = Claim.objects.all()
     serializer_class = ClaimSerializer
+
+    # ---- Detection on demand ----
+
+    @action(detail=False, methods=["post"])
+    def detect(self, request):
+        """POST /api/claims/detect/
+        Kick a background scan of THIS user's charges for silent price hikes.
+        Any new claim is auto-verified (detect -> policy check -> pending), so
+        the user just polls the list to watch claims appear. 202 Accepted."""
+        async_result = run_detection_task.delay(request.user.id)
+        return Response(
+            {"status": "queued", "message": "Scanning your charges for price hikes.",
+             "task_id": async_result.id},
+            status=http_status.HTTP_202_ACCEPTED,
+        )
 
     # ---- The AI brain, as an HTTP endpoint ----
 
@@ -211,12 +226,18 @@ def charge_webhook(request):
         charged_at=charged_at, mongo_event_id=mongo_id,  # the bridge to Mongo
     )
 
+    # --- 5) Autonomy: scan this user's charges for a silent price hike right
+    # now, in the background. If one is found a claim is opened and the Policy
+    # Verifier runs on it automatically — no human action until the approval gate.
+    run_detection_task.delay(user.id)
+
     return Response(
         {
             "stored_in_mongo": mongo_id,
             "created_transaction": TransactionSerializer(txn).data,
             "merchant": merchant_name,
             "subscription_current_amount": str(sub.current_amount),
+            "detection": "queued",
         },
         status=http_status.HTTP_201_CREATED,
     )

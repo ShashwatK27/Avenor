@@ -1,0 +1,106 @@
+"""
+Detection service — the thing that makes claims appear on their own.
+
+This was originally only inside the `detect_price_hikes` management command.
+It's pulled out here so the SAME logic can run from three places:
+  1. the CLI command (python manage.py detect_price_hikes)
+  2. the charge webhook (auto-detect right after a new charge lands)
+  3. a manual "Scan now" API action / a scheduled Celery task
+
+Feature 2 ("SQL Anomaly & Price-Hike Detection"): a raw SQL WINDOW FUNCTION
+(LAG) compares each charge to the previous charge for the same subscription
+and flags any jump over 5%.
+"""
+
+from decimal import Decimal
+
+from django.db import connection
+
+from .models import Claim
+
+# {user_filter} is swapped for a WHERE clause when we scan a single user.
+_PRICE_HIKE_SQL = """
+WITH ordered AS (
+    SELECT
+        t.user_id,
+        t.subscription_id,
+        s.merchant_name,
+        t.amount,
+        t.charged_at,
+        LAG(t.amount) OVER (
+            PARTITION BY t.subscription_id
+            ORDER BY t.charged_at
+        ) AS prev_amount
+    FROM claims_transaction t
+    JOIN claims_subscription s ON s.id = t.subscription_id
+    {user_filter}
+)
+SELECT
+    user_id,
+    merchant_name,
+    prev_amount,
+    amount AS new_amount,
+    ROUND((amount - prev_amount) / prev_amount * 100, 2) AS pct_change
+FROM ordered
+WHERE prev_amount IS NOT NULL
+  AND amount > prev_amount * 1.05
+ORDER BY pct_change DESC;
+"""
+
+
+def find_price_hikes(user_id=None):
+    """Return the raw hike rows (optionally scoped to one user)."""
+    params = []
+    user_filter = ""
+    if user_id is not None:
+        user_filter = "WHERE t.user_id = %s"
+        params.append(user_id)
+    sql = _PRICE_HIKE_SQL.format(user_filter=user_filter)
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        columns = [col[0] for col in cursor.description]
+        return [dict(zip(columns, r)) for r in cursor.fetchall()]
+
+
+def _open_claim(row, overcharge):
+    """Create a DETECTED price-hike claim unless one is already active
+    for this user+merchant (so repeated scans don't pile up duplicates)."""
+    existing = (
+        Claim.objects.filter(
+            user_id=row["user_id"],
+            merchant_name=row["merchant_name"],
+            claim_type=Claim.ClaimType.PRICE_HIKE,
+        )
+        .exclude(status__in=[Claim.Status.RESOLVED, Claim.Status.REJECTED])
+        .first()
+    )
+    if existing:
+        return existing, False
+
+    claim = Claim.objects.create(
+        user_id=row["user_id"],
+        merchant_name=row["merchant_name"],
+        claim_type=Claim.ClaimType.PRICE_HIKE,
+        estimated_refund=Decimal(str(overcharge)),
+        # status defaults to DETECTED
+    )
+    return claim, True
+
+
+def detect_price_hikes(user_id=None):
+    """Scan for hikes and open claims. Returns a list of result dicts:
+    {id, created, merchant_name, prev_amount, new_amount, pct_change, overcharge}."""
+    results = []
+    for row in find_price_hikes(user_id):
+        overcharge = row["new_amount"] - row["prev_amount"]
+        claim, created = _open_claim(row, overcharge)
+        results.append({
+            "id": claim.id,
+            "created": created,
+            "merchant_name": row["merchant_name"],
+            "prev_amount": row["prev_amount"],
+            "new_amount": row["new_amount"],
+            "pct_change": row["pct_change"],
+            "overcharge": overcharge,
+        })
+    return results

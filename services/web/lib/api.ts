@@ -136,3 +136,9 @@ export async function verifyClaim(id: number, situation = ""): Promise<void> {
   });
   if (!res.ok) throw new ApiError(res.status, "Verify failed.");
 }
+
+/** Ask the backend to scan this user's charges for price hikes (async). */
+export async function detectClaims(): Promise<void> {
+  const res = await authFetch("/api/claims/detect/", { method: "POST" });
+  if (!res.ok) throw new ApiError(res.status, "Scan failed.");
+}

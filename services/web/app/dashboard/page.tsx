@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AvenorDashboard, { claimFromBackend, subFromBackend, type Claim, type Sub } from "@/components/ui/avenor-dashboard";
-import { approveClaim, fetchClaims, fetchSubscriptions, logout, rejectClaim, tokens, verifyClaim } from "@/lib/api";
+import { approveClaim, detectClaims, fetchClaims, fetchSubscriptions, logout, rejectClaim, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -75,6 +75,14 @@ export default function DashboardPage() {
     load();
   }, [findBackendId, load]);
 
+  const onScan = useCallback(async () => {
+    try { await detectClaims(); } catch { /* ignore */ }
+    // Detection + auto-verify run in the worker; reload a few times to catch them.
+    load();
+    window.setTimeout(load, 2500);
+    window.setTimeout(load, 6000);
+  }, [load]);
+
   const onLogout = useCallback(() => { logout(); router.replace("/login"); }, [router]);
 
   if (claims === null) {
@@ -96,6 +104,7 @@ export default function DashboardPage() {
       onApprove={onApprove}
       onReject={onReject}
       onAdvance={onAdvance}
+      onScan={onScan}
       onLogout={onLogout}
     />
   );

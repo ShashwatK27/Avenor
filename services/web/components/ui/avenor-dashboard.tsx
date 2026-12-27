@@ -76,6 +76,8 @@ export interface AvenorDashboardProps {
   onReject?: (id: string) => void;
   onAdvance?: (id: string) => void;
   onLogout?: () => void;
+  /** Kick a backend scan for new price-hike claims (adds a "Scan now" button). */
+  onScan?: () => void;
   /** Live subscriptions from the backend. When omitted, a demo seed is used. */
   subscriptions?: Sub[];
 }
@@ -1331,7 +1333,7 @@ function StatusDot({ s }: { s: ClaimStatus }) {
   );
 }
 
-function ClaimsView({ claims, onOpen }: { claims: Claim[]; onOpen: (id: string) => void }) {
+function ClaimsView({ claims, onOpen, onScan }: { claims: Claim[]; onOpen: (id: string) => void; onScan?: () => void }) {
   const [tab, setTab] = useState<ClaimTab>("all");
   const [ty, setTy] = useState<"all" | ClaimType>("all");
   const [q, setQ] = useState("");
@@ -1390,11 +1392,16 @@ function ClaimsView({ claims, onOpen }: { claims: Claim[]; onOpen: (id: string) 
               </button>
             ))}
           </div>
-          <label className="relative ml-auto min-w-0 flex-[1_1_220px] sm:max-w-[320px]">
+          <label className="relative ml-auto min-w-0 flex-[1_1_200px] sm:max-w-[300px]">
             <span className="sr-only">Search claims</span>
             <Search size={16} className="cb-faint pointer-events-none absolute left-[13px] top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input className="cb-input rounded-full pl-9 max-md:text-base" placeholder="Claim, merchant or type" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
+          {onScan && (
+            <button type="button" onClick={onScan} className="cb-btn cb-btn-ink cb-btn-sm" title="Scan your charges for new price hikes">
+              <Radar size={15} aria-hidden="true" />Scan now
+            </button>
+          )}
         </div>
       </motion.div>
 
@@ -1707,6 +1714,7 @@ export default function AvenorDashboard({
   onReject,
   onAdvance,
   onLogout,
+  onScan,
   subscriptions: subsProp,
 }: AvenorDashboardProps) {
   const controlled = claimsProp !== undefined;
@@ -1772,6 +1780,7 @@ export default function AvenorDashboard({
     if (controlled) { toast("Claim rejected."); onReject?.(id); setOpenClaim(null); return; }
     setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null);
   };
+  const scan = () => { toast("Scanning your charges for price hikes…"); onScan?.(); };
   const advance = (id: string) => {
     if (controlled) { toast("Running the policy check…"); onAdvance?.(id); return; }
     const c = localClaims.find((x) => x.id === id);
@@ -1915,7 +1924,7 @@ export default function AvenorDashboard({
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={view} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
                 {view === "dashboard" && <DashboardView brandName={brandName} onGo={go} toast={toast} liveClaims={controlled ? claims : undefined} subsCount={watchedCount} />}
-                {view === "claims" && <ClaimsView claims={claims} onOpen={setOpenClaim} />}
+                {view === "claims" && <ClaimsView claims={claims} onOpen={setOpenClaim} onScan={onScan ? scan : undefined} />}
                 {view === "subscriptions" && <SubscriptionsView subs={subs} />}
                 {view === "settings" && (
                   <div className="cb-pane grid place-items-center gap-2 p-16 text-center">
