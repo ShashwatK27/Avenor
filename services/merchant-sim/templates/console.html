@@ -35,12 +35,21 @@
     .empty { padding: 26px 16px; color: #9aa3af; text-align: center; font-size: 13.5px; }
     .policy li { font-size: 13.5px; color: #3a414b; }
     .log li { font-size: 12.5px; color: #4b5563; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .bar { padding: 10px 16px; display: flex; gap: 10px; align-items: center; background: #fbfcfd; }
+    .bar { padding: 10px 16px; display: flex; gap: 10px; align-items: center; background: #fbfcfd; flex-wrap: wrap; }
     button { font: inherit; font-weight: 700; border: 1px solid #d7dde3; background: #fff; color: #16181d;
-             padding: 7px 13px; border-radius: 9px; cursor: pointer; }
+             padding: 8px 13px; border-radius: 9px; cursor: pointer; }
     button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button:disabled { opacity: .55; cursor: default; }
-    @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } }
+    .controls { display: grid; gap: 14px; padding: 16px; grid-template-columns: repeat(3, 1fr); }
+    .controls .act { border: 1px solid #eef1f4; border-radius: 12px; padding: 13px; display: flex; flex-direction: column; gap: 9px; }
+    .controls .act h3 { margin: 0; font-size: 13px; }
+    .controls .act p { margin: 0; font-size: 12px; color: #8b94a1; flex: 1; }
+    .controls .act .inrow { display: flex; align-items: center; gap: 6px; }
+    .controls .act .inrow span { color: #6b7684; font-weight: 700; }
+    .controls input { font: inherit; width: 100%; padding: 7px 9px; border: 1px solid #d7dde3; border-radius: 8px; }
+    .price { display: flex; align-items: baseline; gap: 8px; padding: 2px 16px 0; }
+    .price b { font-size: 24px; font-weight: 800; }
+    @media (max-width: 760px) { .wrap, .controls { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -50,13 +59,39 @@
       <h1>{{ cfg.name }} <span class="muted" style="font-weight:600">claims desk</span></h1>
       <small>{{ cfg.tagline }} · ${{ '%.2f'|format(cfg.base_amount) }}/mo · billing bot</small>
     </div>
-    <span class="pill" id="scenario">—</span>
+    <span class="pill">manual control</span>
   </header>
 
-  <div class="bar wrap" style="margin-bottom:0; max-width:1060px">
-    <button class="primary" id="emitBtn" onclick="emit()">Emit charges</button>
-    <button onclick="resetState()">Reset</button>
-    <span class="muted" id="status"></span>
+  <div class="wrap" style="margin-bottom:0">
+    <section class="card span2">
+      <h2>Billing controls — you are the company</h2>
+      <div class="price">
+        <span class="muted">Current price</span><b id="price">$—</b>
+        <span class="muted" id="status" style="margin-left:auto"></span>
+      </div>
+      <div class="controls">
+        <div class="act">
+          <h3>Charge</h3>
+          <p>Bill the user once at this amount.</p>
+          <div class="inrow"><span>$</span><input id="chargeAmt" type="number" step="0.01" min="0" /></div>
+          <button class="primary" onclick="doCharge()">Charge now</button>
+        </div>
+        <div class="act">
+          <h3>Raise price &amp; charge</h3>
+          <p>A silent hike: last month's price, then this higher one now.</p>
+          <div class="inrow"><span>$</span><input id="hikeAmt" type="number" step="0.01" min="0" /></div>
+          <button class="primary" onclick="doHike()">Hike &amp; charge</button>
+        </div>
+        <div class="act">
+          <h3>Duplicate charge</h3>
+          <p>Double-bill: the same amount twice, moments apart.</p>
+          <div class="inrow"><span>$</span><input id="dupAmt" type="number" step="0.01" min="0" /></div>
+          <button class="primary" onclick="doDuplicate()">Double-bill</button>
+        </div>
+      </div>
+      <div class="bar"><button onclick="resetState()">Reset this company</button>
+        <span class="muted">Charges flow to Avenor as signed webhooks.</span></div>
+    </section>
   </div>
 
   <div class="wrap">
@@ -118,30 +153,40 @@
       el.innerHTML = items.map(e => `<li>${fmtTime(e.at)} — ${esc(e.msg)}</li>`).join("");
     }
 
+    let inited = false;
     async function refresh() {
       try {
         const r = await fetch("/api/state");
         const s = await r.json();
-        document.getElementById("scenario").textContent = s.scenario.replace("_", " ");
+        document.getElementById("price").textContent = "$" + Number(s.current_price).toFixed(2);
         document.getElementById("policy").innerHTML = s.policy.map(p => `<li>${esc(p)}</li>`).join("");
+        if (!inited) {
+          document.getElementById("chargeAmt").value = Number(s.current_price).toFixed(2);
+          document.getElementById("hikeAmt").value = Number(s.hiked_amount).toFixed(2);
+          document.getElementById("dupAmt").value = Number(s.current_price).toFixed(2);
+          inited = true;
+        }
         renderInbox(s.inbox); renderOutbox(s.outbox); renderLog(s.events);
       } catch {}
     }
 
-    async function emit() {
-      const btn = document.getElementById("emitBtn");
-      btn.disabled = true; document.getElementById("status").textContent = "Emitting…";
-      try { const r = await fetch("/emit", { method: "POST" }); const d = await r.json();
-            document.getElementById("status").textContent = d.summary || "Done."; }
-      catch { document.getElementById("status").textContent = "Failed to reach Avenor."; }
-      await refresh(); btn.disabled = false;
+    const setStatus = (t) => { document.getElementById("status").textContent = t; };
+
+    async function post(path, body) {
+      try {
+        const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify(body || {}) });
+        const d = await r.json();
+        setStatus(d.summary || "Done.");
+      } catch { setStatus("Failed to reach Avenor."); }
+      await refresh();
     }
 
-    async function resetState() {
-      await fetch("/reset", { method: "POST" });
-      document.getElementById("status").textContent = "Reset.";
-      refresh();
-    }
+    const num = (id) => parseFloat(document.getElementById(id).value);
+    function doCharge() { setStatus("Charging…"); post("/charge", { amount: num("chargeAmt") }); }
+    function doHike() { setStatus("Raising price…"); post("/hike", { new_price: num("hikeAmt") }); }
+    function doDuplicate() { setStatus("Double-billing…"); post("/duplicate", { amount: num("dupAmt") }); }
+    async function resetState() { await fetch("/reset", { method: "POST" }); inited = false; setStatus("Reset."); refresh(); }
 
     refresh();
     setInterval(refresh, 2000);

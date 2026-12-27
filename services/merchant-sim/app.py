@@ -2,19 +2,19 @@
 A bot company. One Flask app, run once per company (MERCHANT_SLUG picks which),
 so each gets its own localhost port and its own console.
 
-What a company does:
-  POST /emit    -> bill the user: send one or more HMAC-signed charge webhooks
-                   into Avenor (a silent price hike, a duplicate charge, or a
-                   normal charge). This is what kicks the whole pipeline off.
-  POST /claims  -> Avenor's executor files an approved claim here. The company
-                   decides by its policy, mails the user a response, and returns
-                   a decision + reference number.
-  GET  /        -> the company console: its inbox (claims filed), its outbox
-                   (receipts + responses it sent), and an event log.
-  GET  /api/state, POST /reset, GET /health -> support the console + demo reset.
+The console is a MANUAL control panel — you play the company and decide what to
+bill. Nothing happens on its own:
 
-Everything is kept in memory — a company is a throwaway demo actor, and /reset
-(or a restart) clears it.
+  POST /charge     {amount}            -> bill the user once at `amount` (now).
+  POST /hike       {new_price}         -> a silent price hike: a baseline charge
+                                          at the old price last cycle, then a
+                                          higher charge now (so Avenor sees it).
+  POST /duplicate  {amount}            -> double-bill: two identical charges now.
+  POST /claims                         -> Avenor's executor files an approved
+                                          claim here; we decide by policy + email.
+  GET  / , GET /api/state , POST /reset , GET /health
+
+Charges go to Avenor as HMAC-signed webhooks. State is in memory; /reset clears.
 """
 
 import hashlib
@@ -46,6 +46,7 @@ app = Flask(__name__)
 # ---- in-memory state (per company instance) ----
 _LOCK = threading.Lock()
 STATE = {
+    "current_price": float(CFG["base_amount"]),  # the price the console shows / bills
     "inbox": [],   # claims Avenor filed with us
     "outbox": [],  # emails we sent (receipts, notices, claim responses)
     "events": [],  # a plain activity log
@@ -58,6 +59,16 @@ def _now():
 
 def _iso(dt):
     return dt.isoformat()
+
+
+def _get_price():
+    with _LOCK:
+        return float(STATE["current_price"])
+
+
+def _set_price(amount):
+    with _LOCK:
+        STATE["current_price"] = round(float(amount), 2)
 
 
 def _log(msg):
@@ -109,52 +120,59 @@ def _send_charge(amount: float, occurred_at: datetime) -> bool:
     return ok
 
 
+def _receipt(amount, extra=""):
+    _send_email(
+        subject=f"Your {CFG['name']} receipt \u2014 ${amount:.2f}",
+        body=(f"We charged ${amount:.2f} to your card on file for your "
+              f"{CFG['name']} subscription.{(' ' + extra) if extra else ''}"),
+        kind="receipt",
+    )
+
+
 # =============================================================
-# POST /emit — the company bills the user.
+# Manual billing actions — you drive these from the console.
 # =============================================================
-@app.post("/emit")
-def emit():
-    scenario = (request.json or {}).get("scenario") if request.is_json else None
-    scenario = scenario or CFG["scenario"]
-    now = _now()
-    base = CFG["base_amount"]
+@app.post("/charge")
+def charge():
+    """Bill the user once at `amount` (defaults to the current price)."""
+    data = request.get_json(silent=True) or {}
+    amount = float(data.get("amount", _get_price()))
+    _set_price(amount)
+    _send_charge(amount, _now())
+    _receipt(amount)
+    _log(f"manual charge ${amount:.2f}")
+    return jsonify({"ok": True, "current_price": amount,
+                    "summary": f"Charged ${amount:.2f}"})
 
-    if scenario == "price_hike":
-        hiked = CFG["hiked_amount"]
-        # A baseline charge last cycle, then a higher one now — with NO advance
-        # notice. That silent increase is what Avenor is meant to catch.
-        _send_charge(base, now - timedelta(days=35))
-        _send_charge(hiked, now)
-        _send_email(
-            subject=f"Your {CFG['name']} receipt — ${hiked:.2f}",
-            body=(f"Thanks for being a {CFG['name']} member. We charged "
-                  f"${hiked:.2f} to your card on file."),
-            kind="receipt",
-        )
-        summary = f"Silent price hike: ${base:.2f} -> ${hiked:.2f}"
 
-    elif scenario == "duplicate":
-        # Two identical charges moments apart — a double-bill.
-        _send_charge(base, now - timedelta(minutes=2))
-        _send_charge(base, now)
-        _send_email(
-            subject=f"Your {CFG['name']} receipt — ${base:.2f}",
-            body=f"We charged ${base:.2f} for your {CFG['name']} membership.",
-            kind="receipt",
-        )
-        summary = f"Duplicate charge: ${base:.2f} billed twice"
+@app.post("/hike")
+def hike():
+    """Silent price hike: a baseline charge at the OLD price last cycle, then a
+    higher charge now — so Avenor's detector has two points to compare."""
+    data = request.get_json(silent=True) or {}
+    old = _get_price()
+    new = float(data.get("new_price", CFG["hiked_amount"]))
+    _send_charge(old, _now() - timedelta(days=35))
+    _send_charge(new, _now())
+    _set_price(new)
+    _receipt(new, extra="Your plan price has changed.")
+    _log(f"price hike ${old:.2f} -> ${new:.2f}")
+    return jsonify({"ok": True, "current_price": new,
+                    "summary": f"Silent hike ${old:.2f} \u2192 ${new:.2f}"})
 
-    else:  # normal
-        _send_charge(base, now)
-        _send_email(
-            subject=f"Your {CFG['name']} receipt — ${base:.2f}",
-            body=f"We charged ${base:.2f} for your {CFG['name']} subscription.",
-            kind="receipt",
-        )
-        summary = f"Normal charge: ${base:.2f}"
 
-    _log(f"emit ({scenario}): {summary}")
-    return jsonify({"merchant": CFG["name"], "scenario": scenario, "summary": summary})
+@app.post("/duplicate")
+def duplicate():
+    """Double-bill: two identical charges moments apart."""
+    data = request.get_json(silent=True) or {}
+    amount = float(data.get("amount", _get_price()))
+    _set_price(amount)
+    _send_charge(amount, _now() - timedelta(minutes=2))
+    _send_charge(amount, _now())
+    _receipt(amount)
+    _log(f"duplicate charge ${amount:.2f} (x2)")
+    return jsonify({"ok": True, "current_price": amount,
+                    "summary": f"Double-billed ${amount:.2f}"})
 
 
 # =============================================================
@@ -181,7 +199,7 @@ def claims():
         decision = "APPROVED"
         received.update(decision=decision, reference=reference)
         _send_email(
-            subject=f"Your {CFG['name']} claim was approved — ${amount} refunded",
+            subject=f"Your {CFG['name']} claim was approved \u2014 ${amount} refunded",
             body=(f"We reviewed your claim and approved a refund of ${amount}. "
                   f"Reference {reference}. It will reach your original payment "
                   f"method shortly. Cited policy: \u201c{citation}\u201d"),
@@ -222,7 +240,8 @@ def api_state():
         return jsonify({
             "merchant": CFG["name"], "slug": SLUG, "accent": CFG["accent"],
             "tagline": CFG["tagline"], "policy": CFG["policy"],
-            "base_amount": CFG["base_amount"], "scenario": CFG["scenario"],
+            "base_amount": CFG["base_amount"], "hiked_amount": CFG["hiked_amount"],
+            "current_price": STATE["current_price"],
             "inbox": list(STATE["inbox"]),
             "outbox": list(STATE["outbox"]),
             "events": list(STATE["events"]),
@@ -232,6 +251,7 @@ def api_state():
 @app.post("/reset")
 def reset():
     with _LOCK:
+        STATE["current_price"] = float(CFG["base_amount"])
         STATE["inbox"].clear()
         STATE["outbox"].clear()
         STATE["events"].clear()
