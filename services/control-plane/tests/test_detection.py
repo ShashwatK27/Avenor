@@ -1,0 +1,45 @@
+"""Price-hike detection (the SQL window-function service)."""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from claims.detection import detect_price_hikes
+from claims.models import Claim, Subscription, Transaction
+
+pytestmark = pytest.mark.django_db
+
+
+def _two_charges(user, merchant, first, second):
+    sub = Subscription.objects.create(user=user, merchant_name=merchant, current_amount=str(second))
+    now = timezone.now()
+    Transaction.objects.create(user=user, subscription=sub, amount=str(first), charged_at=now - timedelta(days=30))
+    Transaction.objects.create(user=user, subscription=sub, amount=str(second), charged_at=now)
+    return sub
+
+
+def test_detects_hike_and_opens_one_claim(user):
+    _two_charges(user, "Netflix", 15.49, 18.49)
+    results = detect_price_hikes(user.id)
+    assert len(results) == 1
+    r = results[0]
+    assert r["created"] is True
+    assert float(r["overcharge"]) == pytest.approx(3.00, abs=0.01)
+    claim = Claim.objects.get(id=r["id"])
+    assert claim.claim_type == Claim.ClaimType.PRICE_HIKE
+    assert claim.status == Claim.Status.DETECTED
+
+
+def test_rescan_does_not_duplicate(user):
+    _two_charges(user, "Netflix", 15.49, 18.49)
+    detect_price_hikes(user.id)
+    again = detect_price_hikes(user.id)
+    assert again[0]["created"] is False
+    assert Claim.objects.filter(user=user, merchant_name="Netflix").count() == 1
+
+
+def test_small_increase_is_not_a_hike(user):
+    _two_charges(user, "Spotify", 10.00, 10.20)  # +2%, under the 5% threshold
+    assert detect_price_hikes(user.id) == []
+    assert Claim.objects.count() == 0
