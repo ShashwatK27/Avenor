@@ -44,6 +44,7 @@ import {
   Download,
   Info,
   LayoutGrid,
+  Loader2,
   Moon,
   Radar,
   ReceiptText,
@@ -1370,6 +1371,15 @@ function ClaimsView({ claims, onOpen, onScan }: { claims: Claim[]; onOpen: (id: 
   const [tab, setTab] = useState<ClaimTab>("all");
   const [ty, setTy] = useState<"all" | ClaimType>("all");
   const [q, setQ] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const runScan = () => {
+    if (scanning || !onScan) return;
+    setScanning(true);
+    onScan();
+    // The scan runs in the background and new claims arrive via polling; keep the
+    // button in its "working" state long enough to cover that window.
+    window.setTimeout(() => setScanning(false), 6000);
+  };
   const counts = useMemo(() => {
     const c: Partial<Record<ClaimTab, number>> = { all: claims.length };
     (["DETECTED", "POLICY_CHECKED", "PENDING_APPROVAL", "SUBMITTED", "RESOLVED"] as ClaimStatus[]).forEach((s) => { c[s] = claims.filter((x) => x.status === s).length; });
@@ -1431,8 +1441,8 @@ function ClaimsView({ claims, onOpen, onScan }: { claims: Claim[]; onOpen: (id: 
             <input className="cb-input rounded-full pl-9 max-md:text-base" placeholder="Claim, merchant or type" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
           {onScan && (
-            <button type="button" onClick={onScan} className="cb-btn cb-btn-ink cb-btn-sm" title="Scan your charges for new price hikes">
-              <Radar size={15} aria-hidden="true" />Scan now
+            <button type="button" onClick={runScan} disabled={scanning} className="cb-btn cb-btn-ink cb-btn-sm disabled:opacity-80 disabled:cursor-progress" title="Scan your charges for new price hikes">
+              {scanning ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" />Scanning…</> : <><Radar size={15} aria-hidden="true" />Scan now</>}
             </button>
           )}
         </div>
@@ -1544,19 +1554,57 @@ function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim:
   const c = claim ?? held;
   const rejected = c?.status === "REJECTED";
   const reach = c ? (rejected ? 1 : FLOW.indexOf(c.status)) : 0;
+
+  // Which action is in flight, so its button can show a spinner. The verdict
+  // (and the executor) run on the backend and can take tens of seconds, so the
+  // button must clearly read as "working" rather than look dead.
+  const [pending, setPending] = useState<null | "approve" | "reject" | "advance">(null);
+  // The action landed once the claim's status changes (polling picks it up) — or
+  // a different claim opened. Either way, stop spinning.
+  useEffect(() => { setPending(null); }, [c?.status, c?.id]);
+  // Failsafe: if the backend stalls or the verdict fails (claim stays put),
+  // re-enable the button after a while so it can be retried.
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => setPending(null), 90000);
+    return () => clearTimeout(t);
+  }, [pending]);
+  const act = (kind: "approve" | "reject" | "advance", fn: (id: string) => void) => {
+    if (!c || pending) return;
+    setPending(kind);
+    fn(c.id);
+  };
+  const busy = pending !== null;
+  const spin = <Loader2 size={16} className="animate-spin" aria-hidden="true" />;
+
   let footer: ReactNode = null;
   if (c) {
     if (c.status === "PENDING_APPROVAL") {
       footer = (
         <>
-          <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm" onClick={() => onReject(c.id)}>Reject</button>
-          <button type="button" className="cb-btn cb-btn-up" onClick={() => onApprove(c.id)}><Check size={16} aria-hidden="true" />Approve &amp; file</button>
+          <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm disabled:opacity-60 disabled:pointer-events-none" disabled={busy} onClick={() => act("reject", onReject)}>
+            {pending === "reject" ? <>{spin}Rejecting…</> : "Reject"}
+          </button>
+          <button type="button" className="cb-btn cb-btn-up disabled:opacity-80 disabled:cursor-progress" disabled={busy} onClick={() => act("approve", onApprove)}>
+            {pending === "approve" ? <>{spin}Filing…</> : <><Check size={16} aria-hidden="true" />Approve &amp; file</>}
+          </button>
         </>
       );
     } else if (c.status === "DETECTED" || c.status === "POLICY_CHECKED") {
-      footer = <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(c.id)}>{c.status === "DETECTED" ? "Run policy check" : "Send for approval"}</button>;
+      const label = c.status === "DETECTED" ? "Run policy check" : "Send for approval";
+      const busyLabel = c.status === "DETECTED" ? "Checking policy…" : "Working…";
+      footer = (
+        <button type="button" className="cb-btn cb-btn-ink disabled:opacity-80 disabled:cursor-progress" disabled={busy} onClick={() => act("advance", onAdvance)}>
+          {pending === "advance" ? <>{spin}{busyLabel}</> : label}
+        </button>
+      );
     } else if (c.status === "SUBMITTED") {
-      footer = <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(c.id)}>Mark resolved</button>;
+      // The executor files with the merchant on its own — this is informational.
+      footer = (
+        <button type="button" className="cb-btn cb-btn-ink disabled:opacity-80 disabled:cursor-progress" disabled aria-live="polite">
+          {spin}Filing with the merchant…
+        </button>
+      );
     } else {
       footer = <button type="button" className="cb-btn cb-btn-ink" onClick={onClose}>Done</button>;
     }
@@ -1803,14 +1851,14 @@ export default function AvenorDashboard({
   }, [toast]);
 
   const approve = (id: string) => {
-    if (controlled) { toast("Approved — filing with the merchant…"); onApprove?.(id); setOpenClaim(null); return; }
+    if (controlled) { toast("Approved — filing with the merchant…"); onApprove?.(id); return; }
     // Demo: mirror the backend — approve -> SUBMITTED, then executor resolves it.
     setStatus(id, "SUBMITTED", "You", "Approved — filing with the merchant…");
     window.setTimeout(() => setStatus(id, "RESOLVED", "Merchant", "Resolved — the merchant accepted the claim."), 1400);
     setOpenClaim(null);
   };
   const reject = (id: string) => {
-    if (controlled) { toast("Claim rejected."); onReject?.(id); setOpenClaim(null); return; }
+    if (controlled) { toast("Claim rejected."); onReject?.(id); return; }
     setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null);
   };
   const scan = () => { toast("Scanning your charges for price hikes…"); onScan?.(); };
