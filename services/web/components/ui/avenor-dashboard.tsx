@@ -198,6 +198,7 @@ interface ClaimEvent { status: ClaimStatus; ago: number; by: string }
 export interface Claim {
   id: string; backendId?: number; merchant: string; type: ClaimType; hue: number; amount: number;
   status: ClaimStatus; detected: number; citation: string; detail: string; history: ClaimEvent[];
+  createdAt?: string; resolvedAt?: string | null;
 }
 const ACTORS: Record<ClaimStatus, string> = {
   DETECTED: "Detector agent", POLICY_CHECKED: "Policy verifier", PENDING_APPROVAL: "Avenor",
@@ -278,6 +279,7 @@ export function claimFromBackend(b: BackendClaim): Claim {
     id: `CLM-${String(b.id).padStart(4, "0")}`, backendId: b.id, merchant: b.merchant_name,
     type: b.claim_type, hue: hueFor(b.merchant_name), amount, status: b.status,
     detected, citation: b.policy_citation, detail, history,
+    createdAt: b.created_at, resolvedAt: b.resolved_at,
   };
 }
 
@@ -907,10 +909,16 @@ function Gauge({ score, scoreD, showDelta = true }: { score: number; scoreD: num
   );
 }
 
-function RecoveryChart({ scope }: { scope: Scope }) {
+function niceAxisK(maxK: number): number {
+  const t = Math.max(maxK * 1.12, 0.4);
+  const steps = [0.4, 0.8, 1.2, 2, 4, 8, 12, 20, 40, 80, 120, 200];
+  return steps.find((s) => s >= t) ?? Math.ceil(t / 4) * 4;
+}
+function RecoveryChart({ scope, series, live = false }: { scope: Scope; series?: { cur: number[]; prev: number[] }; live?: boolean }) {
+  const nowMonth = new Date().getMonth();
   const [year, setYear] = useState<"cur" | "prev">("cur");
-  const [pinned, setPinned] = useState(MONTH);
-  const [shown, setShown] = useState(MONTH);
+  const [pinned, setPinned] = useState(live ? nowMonth : MONTH);
+  const [shown, setShown] = useState(live ? nowMonth : MONTH);
   const [capKey, setCapKey] = useState(0);
   const [entered, setEntered] = useState(false);
   const [plotRef, plot] = useSize<HTMLDivElement>();
@@ -918,9 +926,11 @@ function RecoveryChart({ scope }: { scope: Scope }) {
   const btns = useRef<(HTMLButtonElement | null)[]>([]);
   const reduce = useReducedMotion();
   useEffect(() => { const t = window.setTimeout(() => setEntered(true), reduce ? 0 : 1500); return () => window.clearTimeout(t); }, [reduce]);
-  const data = revenue(scope, year), prev = revenue(scope, "prev"), cur = revenue(scope, "cur");
-  const max = axisMax(scope);
-  const isFc = (i: number) => year === "cur" && i > MONTH;
+  const rev = (yr: "cur" | "prev") => series ? series[yr] : revenue(scope, yr);
+  const data = rev(year), prev = rev("prev"), cur = rev("cur");
+  const max = series ? niceAxisK(Math.max(...cur, ...prev, 0)) : axisMax(scope);
+  const isFc = (i: number) => !live && year === "cur" && i > MONTH;
+  const smallAxis = max <= 4;
   const done = data.filter((_, i) => !isFc(i));
   const avg = done.reduce((a, b) => a + b, 0) / done.length;
   const total = done.reduce((a, b) => a + b, 0) * 1000;
@@ -946,7 +956,7 @@ function RecoveryChart({ scope }: { scope: Scope }) {
   return (
     <>
       <header className="mb-3.5 flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Money recovered <InfoDot text={`Refunds and savings Avenor recovered each month. November and December ${YEAR} are projected.`} /></h2>
+        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Money recovered <InfoDot text={live ? "Refunds recovered each month, from your resolved claims." : `Refunds and savings Avenor recovered each month. November and December ${YEAR} are projected.`} /></h2>
         <span className="cb-faint text-[12.5px] max-sm:order-3 max-sm:w-full">{money(total)} {year === "cur" ? "so far this year" : `in ${YEAR - 1}`}</span>
         <div className="ml-auto">
           <Segmented small label="Year" items={[{ id: "prev", label: String(YEAR - 1) }, { id: "cur", label: String(YEAR) }]} value={year} onChange={(y) => setYear(y as "cur" | "prev")} />
@@ -959,7 +969,7 @@ function RecoveryChart({ scope }: { scope: Scope }) {
               <div key={i} className="relative h-0 pl-11 max-sm:pl-[38px]">
                 <motion.i className="block origin-left border-t border-dashed border-[var(--cb-line-2)]" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 1.1, ease: EXPO, delay: 0.55 + i * 0.06 }} />
                 <span className="cb-faint absolute left-0 -top-2 w-9 text-right text-[11px] max-sm:w-8">
-                  <Count value={max * (1 - i / 4)} format={(n) => (n < 0.5 ? "$0" : `$${Math.round(n)}k`)} duration={0.9} />
+                  <Count value={max * (1 - i / 4)} format={(n) => (n < 0.001 ? "$0" : smallAxis ? `$${n.toFixed(1)}k` : `$${Math.round(n)}k`)} duration={0.9} />
                 </span>
               </div>
             ))}
@@ -1067,9 +1077,9 @@ function RecoveryChart({ scope }: { scope: Scope }) {
   );
 }
 
-function Heatmap({ scope }: { scope: Scope }) {
-  const h = heat(scope);
-  const max = Math.max(...h.flat());
+function Heatmap({ scope, grid }: { scope: Scope; grid?: number[][] }) {
+  const h = grid ?? heat(scope);
+  const max = Math.max(...h.flat(), 1);
   const level = (v: number) => (v <= 0 ? 0 : Math.max(1, Math.ceil((v / max) * 4)));
   const [hot, setHot] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -1209,6 +1219,29 @@ const scopeType = (c: Claim, scope: Scope) =>
   scope === "online" ? (c.type === "PRICE_HIKE" || c.type === "CANCELLATION") :
   (c.type === "REFUND" || c.type === "DUPLICATE");
 
+/* Live trend aggregates, derived straight from the claims' timestamps. */
+function monthlyRecoveredK(claims: Claim[], scope: Scope, year: number): number[] {
+  const arr = new Array(12).fill(0);
+  for (const c of claims) {
+    if (c.status !== "RESOLVED" || !c.resolvedAt || !scopeType(c, scope)) continue;
+    const d = new Date(c.resolvedAt);
+    if (d.getFullYear() === year) arr[d.getMonth()] += c.amount / 1000;
+  }
+  return arr.map((v) => +v.toFixed(3));
+}
+function detectionsGrid(claims: Claim[], scope: Scope): number[][] {
+  const grid = Array.from({ length: 4 }, () => new Array(7).fill(0));
+  for (const c of claims) {
+    if (!c.createdAt || !scopeType(c, scope)) continue;
+    const d = new Date(c.createdAt);
+    const wd = (d.getDay() + 6) % 7;                       // Mon=0 … Sun=6
+    const h = d.getHours();
+    const part = h < 8 ? 0 : h < 12 ? 1 : h < 16 ? 2 : 3;  // 4 dayparts
+    grid[part][wd] += 1;
+  }
+  return grid;
+}
+
 function DashboardView({ brandName, onGo, toast, liveClaims, subsCount }: { brandName: string; onGo: (v: View) => void; toast: (t: string) => void; liveClaims?: Claim[]; subsCount?: number }) {
   const [scope, setScope] = useState<Scope>("all");
   const [exported, setExported] = useState(false);
@@ -1297,11 +1330,11 @@ function DashboardView({ brandName, onGo, toast, liveClaims, subsCount }: { bran
           </Land>
 
           <Land i={2} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-8" label="Money recovered">
-            <RecoveryChart scope={scope} />
+            <RecoveryChart scope={scope} live={live} series={live ? { cur: monthlyRecoveredK(liveClaims!, scope, YEAR), prev: monthlyRecoveredK(liveClaims!, scope, YEAR - 1) } : undefined} />
           </Land>
 
           <Land i={3} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-7" label="Detections by time">
-            <Heatmap scope={scope} />
+            <Heatmap scope={scope} grid={live ? detectionsGrid(liveClaims!, scope) : undefined} />
           </Land>
 
           <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label={live ? "Claims by type" : "Detections by type"}>
