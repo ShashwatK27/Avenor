@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ cfg.name }} · claims desk</title>
+  <style>
+    :root { --accent: {{ cfg.accent }}; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+           color: #16181d; background: #f4f6f8; }
+    header { display: flex; align-items: center; gap: 14px; padding: 18px 24px; background: #fff;
+             border-bottom: 1px solid #e7ebef; position: sticky; top: 0; z-index: 2; }
+    .badge { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
+             color: #fff; font-weight: 800; background: var(--accent); font-size: 18px; }
+    header h1 { font-size: 17px; margin: 0; font-weight: 800; }
+    header small { color: #6b7684; }
+    .pill { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--accent);
+            background: color-mix(in srgb, var(--accent) 12%, #fff); padding: 5px 11px; border-radius: 999px; }
+    .wrap { max-width: 1060px; margin: 22px auto; padding: 0 20px; display: grid; gap: 18px;
+            grid-template-columns: 1fr 1fr; }
+    .card { background: #fff; border: 1px solid #e7ebef; border-radius: 16px; overflow: hidden; }
+    .card > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #6b7684;
+                 margin: 0; padding: 14px 16px; border-bottom: 1px solid #eef1f4; }
+    .span2 { grid-column: 1 / -1; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: 12px 16px; border-bottom: 1px solid #f0f2f5; }
+    li:last-child { border-bottom: 0; }
+    .row { display: flex; gap: 8px; align-items: baseline; }
+    .row b { font-weight: 700; }
+    .muted { color: #8b94a1; font-size: 12.5px; }
+    .tag { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; }
+    .ok { color: #0a7d4d; background: #e6f6ee; }
+    .no { color: #b42318; background: #fde7e4; }
+    .empty { padding: 26px 16px; color: #9aa3af; text-align: center; font-size: 13.5px; }
+    .policy li { font-size: 13.5px; color: #3a414b; }
+    .log li { font-size: 12.5px; color: #4b5563; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .bar { padding: 10px 16px; display: flex; gap: 10px; align-items: center; background: #fbfcfd; }
+    button { font: inherit; font-weight: 700; border: 1px solid #d7dde3; background: #fff; color: #16181d;
+             padding: 7px 13px; border-radius: 9px; cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: .55; cursor: default; }
+    @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="badge">{{ cfg.name[0] }}</span>
+    <div>
+      <h1>{{ cfg.name }} <span class="muted" style="font-weight:600">claims desk</span></h1>
+      <small>{{ cfg.tagline }} · ${{ '%.2f'|format(cfg.base_amount) }}/mo · billing bot</small>
+    </div>
+    <span class="pill" id="scenario">—</span>
+  </header>
+
+  <div class="bar wrap" style="margin-bottom:0; max-width:1060px">
+    <button class="primary" id="emitBtn" onclick="emit()">Emit charges</button>
+    <button onclick="resetState()">Reset</button>
+    <span class="muted" id="status"></span>
+  </div>
+
+  <div class="wrap">
+    <section class="card">
+      <h2>Inbox — claims Avenor filed</h2>
+      <ul id="inbox"><li class="empty">No claims filed yet.</li></ul>
+    </section>
+
+    <section class="card">
+      <h2>Outbox — mail we sent</h2>
+      <ul id="outbox"><li class="empty">No mail sent yet.</li></ul>
+    </section>
+
+    <section class="card">
+      <h2>Our policy</h2>
+      <ul class="policy" id="policy"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Activity log</h2>
+      <ul class="log" id="log"><li class="empty">Nothing yet.</li></ul>
+    </section>
+  </div>
+
+  <script>
+    const fmtTime = (iso) => { try { return new Date(iso).toLocaleTimeString(); } catch { return iso; } };
+    const esc = (s) => String(s ?? "").replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+
+    function renderInbox(items) {
+      const el = document.getElementById("inbox");
+      if (!items.length) { el.innerHTML = '<li class="empty">No claims filed yet.</li>'; return; }
+      el.innerHTML = items.map(c => `
+        <li>
+          <div class="row">
+            <b>${esc(c.claim_type)}</b>
+            <span class="muted">$${esc(c.amount)}</span>
+            <span class="tag ${c.decision === 'APPROVED' ? 'ok' : 'no'}" style="margin-left:auto">${esc(c.decision)}</span>
+          </div>
+          ${c.reference ? `<div class="muted">ref ${esc(c.reference)}</div>` : ""}
+          ${c.citation ? `<div class="muted">cited: "${esc(c.citation)}"</div>` : ""}
+          <div class="muted">${fmtTime(c.at)}</div>
+        </li>`).join("");
+    }
+
+    function renderOutbox(items) {
+      const el = document.getElementById("outbox");
+      if (!items.length) { el.innerHTML = '<li class="empty">No mail sent yet.</li>'; return; }
+      el.innerHTML = items.map(m => `
+        <li>
+          <div class="row"><b>${esc(m.subject)}</b></div>
+          <div class="muted">to ${esc(m.to)} · ${fmtTime(m.at)}</div>
+          <div style="margin-top:4px">${esc(m.body)}</div>
+        </li>`).join("");
+    }
+
+    function renderLog(items) {
+      const el = document.getElementById("log");
+      if (!items.length) { el.innerHTML = '<li class="empty">Nothing yet.</li>'; return; }
+      el.innerHTML = items.map(e => `<li>${fmtTime(e.at)} — ${esc(e.msg)}</li>`).join("");
+    }
+
+    async function refresh() {
+      try {
+        const r = await fetch("/api/state");
+        const s = await r.json();
+        document.getElementById("scenario").textContent = s.scenario.replace("_", " ");
+        document.getElementById("policy").innerHTML = s.policy.map(p => `<li>${esc(p)}</li>`).join("");
+        renderInbox(s.inbox); renderOutbox(s.outbox); renderLog(s.events);
+      } catch {}
+    }
+
+    async function emit() {
+      const btn = document.getElementById("emitBtn");
+      btn.disabled = true; document.getElementById("status").textContent = "Emitting…";
+      try { const r = await fetch("/emit", { method: "POST" }); const d = await r.json();
+            document.getElementById("status").textContent = d.summary || "Done."; }
+      catch { document.getElementById("status").textContent = "Failed to reach Avenor."; }
+      await refresh(); btn.disabled = false;
+    }
+
+    async function resetState() {
+      await fetch("/reset", { method: "POST" });
+      document.getElementById("status").textContent = "Reset.";
+      refresh();
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

@@ -29,9 +29,10 @@ def run_detection_task(user_id: int | None = None, auto_verify: bool = True) -> 
 
     This is what makes Avenor autonomous: the charge webhook fires this, so a
     single incoming charge can surface a fully-verified, cited claim on its own."""
-    from .detection import detect_price_hikes
+    from .detection import detect_all
 
-    results = detect_price_hikes(user_id)
+    found = detect_all(user_id)
+    results = found["price_hikes"] + found["duplicates"]
     new_ids = [r["id"] for r in results if r["created"]]
     if auto_verify:
         for claim_id in new_ids:
@@ -89,9 +90,13 @@ def submit_claim_task(claim_id: int) -> dict:
         return {"skipped": f"claim {claim_id} is {claim.status}, not SUBMITTED"}
 
     # --- The actual outward call to the merchant's claim desk ---
+    # Route to the specific bot company's desk if we have one; otherwise fall
+    # back to the single generic mock-merchant endpoint.
+    base = settings.DEMO_MERCHANTS.get(claim.merchant_name)
+    merchant_url = f"{base}/claims" if base else settings.MOCK_MERCHANT_URL
     try:
         resp = requests.post(
-            settings.MOCK_MERCHANT_URL,
+            merchant_url,
             json={
                 "merchant_name": claim.merchant_name,
                 "claim_type": claim.claim_type,

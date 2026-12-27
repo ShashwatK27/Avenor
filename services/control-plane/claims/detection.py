@@ -104,3 +104,93 @@ def detect_price_hikes(user_id=None):
             "overcharge": overcharge,
         })
     return results
+
+
+# =============================================================
+# Duplicate-charge detection: the same subscription billed the SAME amount
+# twice within a short window — a double-bill the user can get refunded.
+# =============================================================
+_DUPLICATE_SQL = """
+WITH ordered AS (
+    SELECT
+        t.user_id,
+        t.subscription_id,
+        s.merchant_name,
+        t.amount,
+        t.charged_at,
+        LAG(t.amount) OVER (
+            PARTITION BY t.subscription_id ORDER BY t.charged_at
+        ) AS prev_amount,
+        LAG(t.charged_at) OVER (
+            PARTITION BY t.subscription_id ORDER BY t.charged_at
+        ) AS prev_at
+    FROM claims_transaction t
+    JOIN claims_subscription s ON s.id = t.subscription_id
+    {user_filter}
+)
+SELECT user_id, merchant_name, amount
+FROM ordered
+WHERE prev_amount IS NOT NULL
+  AND amount = prev_amount
+  AND charged_at - prev_at < INTERVAL '30 minutes'
+ORDER BY merchant_name;
+"""
+
+
+def find_duplicates(user_id=None):
+    """Return raw duplicate-charge rows (optionally scoped to one user)."""
+    params = []
+    user_filter = ""
+    if user_id is not None:
+        user_filter = "WHERE t.user_id = %s"
+        params.append(user_id)
+    sql = _DUPLICATE_SQL.format(user_filter=user_filter)
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        columns = [col[0] for col in cursor.description]
+        return [dict(zip(columns, r)) for r in cursor.fetchall()]
+
+
+def _open_duplicate_claim(row):
+    """Open a DETECTED duplicate-charge claim unless one is already active."""
+    existing = (
+        Claim.objects.filter(
+            user_id=row["user_id"],
+            merchant_name=row["merchant_name"],
+            claim_type=Claim.ClaimType.DUPLICATE,
+        )
+        .exclude(status__in=[Claim.Status.RESOLVED, Claim.Status.REJECTED])
+        .first()
+    )
+    if existing:
+        return existing, False
+    claim = Claim.objects.create(
+        user_id=row["user_id"],
+        merchant_name=row["merchant_name"],
+        claim_type=Claim.ClaimType.DUPLICATE,
+        estimated_refund=Decimal(str(row["amount"])),
+    )
+    return claim, True
+
+
+def detect_duplicates(user_id=None):
+    """Scan for duplicate charges and open claims. Returns result dicts:
+    {id, created, merchant_name, amount}."""
+    results = []
+    for row in find_duplicates(user_id):
+        claim, created = _open_duplicate_claim(row)
+        results.append({
+            "id": claim.id,
+            "created": created,
+            "merchant_name": row["merchant_name"],
+            "amount": row["amount"],
+        })
+    return results
+
+
+def detect_all(user_id=None):
+    """Run every detector. Returns {"price_hikes": [...], "duplicates": [...]}."""
+    return {
+        "price_hikes": detect_price_hikes(user_id),
+        "duplicates": detect_duplicates(user_id),
+    }

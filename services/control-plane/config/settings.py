@@ -216,3 +216,18 @@ MOCK_MERCHANT_URL = env(
 # anything real; empty disables the check (local dev only).
 # ----------------------------------------------------------------
 WEBHOOK_SECRET = env('WEBHOOK_SECRET', 'dev-webhook-secret-change-me')
+
+# ----------------------------------------------------------------
+# Demo bot companies (services/merchant-sim). Each runs as its own
+# service on the compose network. The Executor files approved claims
+# at "<base>/claims"; the scenario runner tells each to bill via
+# "<base>/emit". Merchants not listed here fall back to the single
+# mock-merchant desk above. Display name -> base URL.
+# ----------------------------------------------------------------
+DEMO_MERCHANTS = {
+    'Netflix': env('MERCHANT_NETFLIX_URL', 'http://merchant-netflix:5000'),
+    'Spotify': env('MERCHANT_SPOTIFY_URL', 'http://merchant-spotify:5000'),
+    'Adobe': env('MERCHANT_ADOBE_URL', 'http://merchant-adobe:5000'),
+    'Amazon Prime': env('MERCHANT_AMAZON_PRIME_URL', 'http://merchant-amazon-prime:5000'),
+    'NordVPN': env('MERCHANT_NORDVPN_URL', 'http://merchant-nordvpn:5000'),
+}

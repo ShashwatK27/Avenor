@@ -10,6 +10,20 @@
 # in later steps once we have code for them.
 # =============================================================
 
+# Shared definition for the five bot-company services below. Each one is the
+# SAME image (services/merchant-sim), told which company it is via MERCHANT_SLUG.
+x-merchant: &merchant
+  build: ./services/merchant-sim
+  restart: unless-stopped
+  # Share .env so the companies sign webhooks with the same WEBHOOK_SECRET
+  # the control-plane verifies them with.
+  env_file:
+    - .env
+  volumes:
+    - ./services/merchant-sim:/app
+  depends_on:
+    - control-plane
+
 services:
   # -----------------------------------------------------------
   # PostgreSQL + pgvector
@@ -142,6 +156,54 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  # -----------------------------------------------------------
+  # The five bot companies (services/merchant-sim). Each is an
+  # independent service on its own localhost port with its own
+  # console: it bills the user (signed charge webhooks -> Avenor)
+  # and runs its own claims desk (receives filed claims, decides
+  # by policy, emails a response). This is what makes the demo a
+  # real distributed loop rather than seeded data.
+  # -----------------------------------------------------------
+  merchant-netflix:
+    <<: *merchant
+    container_name: claimpilot_merchant_netflix
+    environment:
+      MERCHANT_SLUG: netflix
+    ports:
+      - "9001:5000"
+
+  merchant-spotify:
+    <<: *merchant
+    container_name: claimpilot_merchant_spotify
+    environment:
+      MERCHANT_SLUG: spotify
+    ports:
+      - "9002:5000"
+
+  merchant-adobe:
+    <<: *merchant
+    container_name: claimpilot_merchant_adobe
+    environment:
+      MERCHANT_SLUG: adobe
+    ports:
+      - "9003:5000"
+
+  merchant-amazon-prime:
+    <<: *merchant
+    container_name: claimpilot_merchant_amazon_prime
+    environment:
+      MERCHANT_SLUG: amazon-prime
+    ports:
+      - "9004:5000"
+
+  merchant-nordvpn:
+    <<: *merchant
+    container_name: claimpilot_merchant_nordvpn
+    environment:
+      MERCHANT_SLUG: nordvpn
+    ports:
+      - "9005:5000"
 
 # Named volumes live on your machine but are managed by Docker.
 # Removing them (docker compose down -v) wipes all stored data.
