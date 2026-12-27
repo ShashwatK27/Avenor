@@ -1,9 +1,25 @@
 import type { NextConfig } from "next";
 
+// Where the Django control-plane lives. In local dev it's on :8000.
+const BACKEND_ORIGIN = process.env.BACKEND_ORIGIN ?? "http://localhost:8000";
+
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // Keep the trailing slash the Django API requires: without this, Next 308s
+  // /api/auth/login/ -> /api/auth/login before the rewrite runs.
+  skipTrailingSlashRedirect: true,
+  // Proxy /api/* to the Django backend so the browser only ever talks to
+  // this same origin — no CORS setup needed on the backend.
+  async rewrites() {
+    // Re-add the trailing slash the Django API requires (Next strips it from
+    // the captured path); include a slashless fallback just in case.
+    return [
+      { source: "/api/:path*/", destination: `${BACKEND_ORIGIN}/api/:path*/` },
+      { source: "/api/:path*", destination: `${BACKEND_ORIGIN}/api/:path*/` },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

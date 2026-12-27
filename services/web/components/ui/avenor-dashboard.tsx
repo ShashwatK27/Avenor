@@ -58,12 +58,22 @@ import {
 export type AvenorPalette = "mono" | "pastel" | "ocean" | "sage";
 export type AvenorTheme = "light" | "dark";
 
+import type { BackendClaim } from "@/lib/api";
+
 export interface AvenorDashboardProps {
   brandName?: string;
   userName?: string;
   palette?: AvenorPalette;
   theme?: AvenorTheme;
   className?: string;
+  /** Live claims from the backend. When omitted, the built-in demo seed is used. */
+  claims?: Claim[];
+  /** Handlers for the HITL gate. When provided (live mode), they replace the
+   *  built-in simulation and should hit the Django endpoints + refetch. */
+  onApprove?: (id: string) => void;
+  onReject?: (id: string) => void;
+  onAdvance?: (id: string) => void;
+  onLogout?: () => void;
 }
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -179,8 +189,8 @@ const TYPE_LABEL: Record<ClaimType, string> = {
 const isOpen = (c: Claim) => c.status === "DETECTED" || c.status === "POLICY_CHECKED" || c.status === "PENDING_APPROVAL";
 
 interface ClaimEvent { status: ClaimStatus; ago: number; by: string }
-interface Claim {
-  id: string; merchant: string; type: ClaimType; hue: number; amount: number;
+export interface Claim {
+  id: string; backendId?: number; merchant: string; type: ClaimType; hue: number; amount: number;
   status: ClaimStatus; detected: number; citation: string; detail: string; history: ClaimEvent[];
 }
 const ACTORS: Record<ClaimStatus, string> = {
@@ -235,6 +245,35 @@ const SEED_CLAIMS: Claim[] = [
     "Membership unused since January. Cancelled before the next bill."),
 ];
 const avgRefund = (cs: Claim[]) => cs.reduce((s, c) => s + c.amount, 0) / Math.max(1, cs.length);
+
+/* Map a backend claim (from the Django API) into the shape this UI renders.
+   The backend doesn't store an event history or a prose description, so we
+   synthesise them from the status + timestamps — enough for a faithful view. */
+const hueFor = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; };
+const DETAIL_FOR: Record<ClaimType, string> = {
+  PRICE_HIKE: "A silent price increase was detected on this subscription.",
+  REFUND: "A charge here looks refundable under the merchant's policy.",
+  DUPLICATE: "This account was charged more than once for the same item.",
+  CANCELLATION: "This subscription looks unused and is a candidate to cancel.",
+};
+export function claimFromBackend(b: BackendClaim): Claim {
+  const amount = Math.round(parseFloat(b.estimated_refund) || 0);
+  const detected = Math.max(1, Math.round((Date.now() - new Date(b.created_at).getTime()) / 60000));
+  const path: ClaimStatus[] = b.status === "REJECTED" ? ["DETECTED", "POLICY_CHECKED", "REJECTED"] : FLOW.slice(0, FLOW.indexOf(b.status) + 1);
+  const resolvedAgo = b.resolved_at ? Math.max(0, Math.round((Date.now() - new Date(b.resolved_at).getTime()) / 60000)) : 0;
+  const history: ClaimEvent[] = path.map((s, i) => ({
+    status: s,
+    ago: i === path.length - 1 ? resolvedAgo : Math.max(resolvedAgo, detected - i * (detected / (path.length + 0.4))),
+    by: ACTORS[s],
+  }));
+  let detail = DETAIL_FOR[b.claim_type];
+  if (b.status === "RESOLVED" && b.merchant_reference) detail += ` Filed and accepted — reference ${b.merchant_reference}.`;
+  return {
+    id: `CLM-${String(b.id).padStart(4, "0")}`, backendId: b.id, merchant: b.merchant_name,
+    type: b.claim_type, hue: hueFor(b.merchant_name), amount, status: b.status,
+    detected, citation: b.policy_citation, detail, history,
+  };
+}
 
 interface Member { initials: string; name: string; hue: number }
 
@@ -1499,7 +1538,13 @@ export default function AvenorDashboard({
   palette: paletteProp = "ocean",
   theme: themeProp = "light",
   className = "",
+  claims: claimsProp,
+  onApprove,
+  onReject,
+  onAdvance,
+  onLogout,
 }: AvenorDashboardProps) {
+  const controlled = claimsProp !== undefined;
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<AvenorTheme>(themeProp);
@@ -1507,12 +1552,13 @@ export default function AvenorDashboard({
   const [userName] = useState(userProp);
   const [brandName] = useState(brandProp);
   const [view, setView] = useState<View>("dashboard");
-  const [claims, setClaims] = useState<Claim[]>(SEED_CLAIMS);
+  const [localClaims, setClaims] = useState<Claim[]>(SEED_CLAIMS);
+  const claims = controlled ? claimsProp : localClaims;
   const [openClaim, setOpenClaim] = useState<string | null>(null);
   const [bell, setBell] = useState(false);
   const [unread, setUnread] = useState<Set<string>>(() => new Set(["n1", "n2", "n3"]));
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
-  const [live, setLive] = useState(38);
+  const [live, setLive] = useState(controlled ? claimsProp.length : 38);
 
   const team: Member[] = useMemo(() => [
     { initials: initialsOf(userName) || "AM", name: userName, hue: 206 },
@@ -1521,11 +1567,13 @@ export default function AvenorDashboard({
   ], [userName]);
 
   useEffect(() => {
+    // Live mode: the "watched" counter simply reflects how many claims exist.
+    if (controlled) { setLive(claimsProp.length); return; }
     let seed = 172;
     const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     const t = window.setInterval(() => setLive((n) => Math.max(34, Math.min(44, n + Math.round((rand() - 0.5) * 2)))), 3200);
     return () => window.clearInterval(t);
-  }, []);
+  }, [controlled, claimsProp]);
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -1547,14 +1595,19 @@ export default function AvenorDashboard({
   }, [toast]);
 
   const approve = (id: string) => {
-    // Mirror the backend: approve -> SUBMITTED, then the executor resolves it.
+    if (controlled) { onApprove?.(id); setOpenClaim(null); return; }
+    // Demo: mirror the backend — approve -> SUBMITTED, then executor resolves it.
     setStatus(id, "SUBMITTED", "You", "Approved — filing with the merchant…");
     window.setTimeout(() => setStatus(id, "RESOLVED", "Merchant", "Resolved — the merchant accepted the claim."), 1400);
     setOpenClaim(null);
   };
-  const reject = (id: string) => { setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null); };
+  const reject = (id: string) => {
+    if (controlled) { onReject?.(id); setOpenClaim(null); return; }
+    setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null);
+  };
   const advance = (id: string) => {
-    const c = claims.find((x) => x.id === id);
+    if (controlled) { onAdvance?.(id); return; }
+    const c = localClaims.find((x) => x.id === id);
     if (!c) return;
     const next = FLOW[FLOW.indexOf(c.status) + 1];
     if (!next) return;
@@ -1672,7 +1725,11 @@ export default function AvenorDashboard({
               <div className="flex px-1 max-xl:hidden" aria-label="Household members" role="img">
                 {team.map((m, i) => <span key={m.initials} className="relative -ml-1.5 first:ml-0" style={{ zIndex: 4 - i }}><Avatar m={m} size={28} ring /></span>)}
               </div>
-              {me && <span className="grid h-11 w-11 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]" title={me.name}><Avatar m={me} size={38} /><span className="sr-only">Signed in as {me.name}</span></span>}
+              {me && (onLogout ? (
+                <button type="button" onClick={onLogout} title={`Sign out (${me.name})`} className="grid h-11 w-11 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)] transition-colors hover:bg-[var(--cb-glass-3)]"><Avatar m={me} size={38} /><span className="sr-only">Signed in as {me.name}. Sign out.</span></button>
+              ) : (
+                <span className="grid h-11 w-11 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]" title={me.name}><Avatar m={me} size={38} /><span className="sr-only">Signed in as {me.name}</span></span>
+              ))}
             </div>
           </motion.header>
 
