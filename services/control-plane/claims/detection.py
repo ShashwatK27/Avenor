@@ -63,17 +63,16 @@ def find_price_hikes(user_id=None):
 
 
 def _open_claim(row, overcharge):
-    """Create a DETECTED price-hike claim unless one is already active
-    for this user+merchant (so repeated scans don't pile up duplicates)."""
-    existing = (
-        Claim.objects.filter(
-            user_id=row["user_id"],
-            merchant_name=row["merchant_name"],
-            claim_type=Claim.ClaimType.PRICE_HIKE,
-        )
-        .exclude(status__in=[Claim.Status.RESOLVED, Claim.Status.REJECTED])
-        .first()
-    )
+    """Create a DETECTED price-hike claim unless we've already opened one for
+    this exact hike (same merchant + same overcharge), in ANY status — so
+    re-syncing the same statement is idempotent, while a genuinely new/bigger
+    hike still opens a fresh claim."""
+    existing = Claim.objects.filter(
+        user_id=row["user_id"],
+        merchant_name=row["merchant_name"],
+        claim_type=Claim.ClaimType.PRICE_HIKE,
+        estimated_refund=Decimal(str(overcharge)),
+    ).first()
     if existing:
         return existing, False
 
@@ -152,16 +151,14 @@ def find_duplicates(user_id=None):
 
 
 def _open_duplicate_claim(row):
-    """Open a DETECTED duplicate-charge claim unless one is already active."""
-    existing = (
-        Claim.objects.filter(
-            user_id=row["user_id"],
-            merchant_name=row["merchant_name"],
-            claim_type=Claim.ClaimType.DUPLICATE,
-        )
-        .exclude(status__in=[Claim.Status.RESOLVED, Claim.Status.REJECTED])
-        .first()
-    )
+    """Open a DETECTED duplicate-charge claim unless we've already opened one for
+    this exact double-bill (same merchant + amount), in ANY status."""
+    existing = Claim.objects.filter(
+        user_id=row["user_id"],
+        merchant_name=row["merchant_name"],
+        claim_type=Claim.ClaimType.DUPLICATE,
+        estimated_refund=Decimal(str(row["amount"])),
+    ).first()
     if existing:
         return existing, False
     claim = Claim.objects.create(

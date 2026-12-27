@@ -84,6 +84,10 @@ class Transaction(models.Model):
     # We keep only its id here, as a bridge between the two databases.
     mongo_event_id = models.CharField(max_length=64, null=True, blank=True)
 
+    # Stable id from the source system (e.g. "bank:txn_000123"), so re-syncing
+    # the same statement doesn't create the charge twice.
+    external_id = models.CharField(max_length=80, blank=True, default="", db_index=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -12,6 +12,7 @@ from .views import (
     MailViewSet,
     SubscriptionViewSet,
     TransactionViewSet,
+    bank_sync,
     charge_webhook,
     mail_inbound,
     mock_merchant_claim,
@@ -27,5 +28,6 @@ router.register(r"mail", MailViewSet, basename="mail")
 urlpatterns = [
     path("webhooks/charge/", charge_webhook, name="charge-webhook"),
     path("webhooks/mail/", mail_inbound, name="mail-inbound"),
+    path("connectors/bank/sync/", bank_sync, name="bank-sync"),
     path("mock-merchant/claims/", mock_merchant_claim, name="mock-merchant-claim"),
 ] + router.urls

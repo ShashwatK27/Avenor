@@ -34,12 +34,11 @@ if SLUG not in MERCHANTS:
     raise SystemExit(f"Unknown MERCHANT_SLUG={SLUG!r}. One of: {', '.join(MERCHANTS)}")
 CFG = MERCHANTS[SLUG]
 
-AVENOR_WEBHOOK_URL = os.environ.get(
-    "AVENOR_WEBHOOK_URL", "http://control-plane:8000/api/webhooks/charge/"
-)
 AVENOR_MAIL_URL = os.environ.get(
     "AVENOR_MAIL_URL", "http://control-plane:8000/api/webhooks/mail/"
 )
+# Charges now go to the bank (the money truth); Avenor pulls from the bank.
+BANK_CHARGE_URL = os.environ.get("BANK_CHARGE_URL", "http://fake-bank:5000/charge")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "dev-webhook-secret-change-me")
 ACCOUNT_REF = os.environ.get("ACCOUNT_REF", "demo")
 USER_EMAIL = os.environ.get("DEMO_USER_EMAIL", "you@avenor.app")
@@ -121,27 +120,21 @@ def _sign(body: bytes) -> str:
 
 
 def _send_charge(amount: float, occurred_at: datetime) -> bool:
-    """POST one signed charge webhook into Avenor."""
+    """Post one charge to the bank (as a card network would). Avenor later pulls
+    the statement from the bank and extracts the transaction."""
     payload = {
         "account_ref": ACCOUNT_REF,
-        "merchant": {"name": CFG["name"]},
+        "merchant": CFG["name"],
         "amount": round(float(amount), 2),
         "occurred_at": _iso(occurred_at),
-        "source": f"{SLUG}-billing",
     }
-    body = json.dumps(payload).encode()
     try:
-        resp = requests.post(
-            AVENOR_WEBHOOK_URL,
-            data=body,
-            headers={"Content-Type": "application/json", "X-Avenor-Signature": _sign(body)},
-            timeout=10,
-        )
+        resp = requests.post(BANK_CHARGE_URL, json=payload, timeout=10)
         ok = resp.status_code in (200, 201)
     except requests.RequestException as exc:
-        _log(f"charge ${amount:.2f} FAILED to reach Avenor: {exc}")
+        _log(f"charge ${amount:.2f} FAILED to reach bank: {exc}")
         return False
-    _log(f"charged ${amount:.2f} -> Avenor ({'accepted' if ok else 'HTTP ' + str(resp.status_code)})")
+    _log(f"charged ${amount:.2f} -> bank ({'accepted' if ok else 'HTTP ' + str(resp.status_code)})")
     return ok
 
 

@@ -23,6 +23,7 @@ x-merchant: &merchant
     - ./services/merchant-sim:/app
   depends_on:
     - control-plane
+    - fake-bank
 
 services:
   # -----------------------------------------------------------
@@ -156,6 +157,22 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  # -----------------------------------------------------------
+  # Fake Bank (services/fake-bank) — a Plaid-style stand-in. The
+  # companies post charges here; Avenor pulls the statement and
+  # extracts transactions. Swap for a real bank API later.
+  # -----------------------------------------------------------
+  fake-bank:
+    build: ./services/fake-bank
+    container_name: claimpilot_fake_bank
+    restart: unless-stopped
+    environment:
+      BANK_API_TOKEN: dev-bank-token
+    volumes:
+      - ./services/fake-bank:/app
+    ports:
+      - "9100:5000"
 
   # -----------------------------------------------------------
   # The five bot companies (services/merchant-sim). Each is an

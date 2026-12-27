@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ bank }} · statement</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+           color: #16181d; background: #0f1b2d; }
+    header { display: flex; align-items: center; gap: 14px; padding: 18px 24px; background: #12243b; color: #eaf1f8;
+             border-bottom: 1px solid #1d3350; position: sticky; top: 0; }
+    .badge { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
+             color: #0f1b2d; font-weight: 800; background: #6fd3b2; }
+    header h1 { font-size: 17px; margin: 0; font-weight: 800; }
+    header small { color: #9fb3c8; }
+    .wrap { max-width: 920px; margin: 22px auto; padding: 0 20px; }
+    .card { background: #fff; border-radius: 16px; overflow: hidden; }
+    .card > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #6b7684;
+                 margin: 0; padding: 14px 16px; border-bottom: 1px solid #eef1f4; display:flex; justify-content:space-between; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid #f0f2f5; font-size: 13.5px; }
+    th { color: #8b94a1; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+    td.amt { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+    td.desc { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #3a414b; }
+    .empty { padding: 30px 16px; text-align: center; color: #9aa3af; }
+    .muted { color: #9fb3c8; }
+    button { font: inherit; font-weight: 700; border: 1px solid #2a4straten; background: transparent; color: #cfe0f0;
+             padding: 7px 12px; border-radius: 9px; cursor: pointer; }
+    button { border-color: #2a4668; }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="badge">{{ bank[0] }}</span>
+    <div><h1>{{ bank }}</h1><small>Demo account · statement feed for Avenor</small></div>
+    <button style="margin-left:auto" onclick="resetState()">Reset</button>
+  </header>
+  <div class="wrap">
+    <section class="card">
+      <h2><span>Transactions</span><span class="muted" id="count"></span></h2>
+      <table>
+        <thead><tr><th>Posted</th><th>Description</th><th style="text-align:right">Amount</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="3" class="empty">No transactions yet.</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+  <script>
+    const esc = (s) => String(s ?? "").replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+    const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString(undefined,{month:"short",day:"numeric"}); } catch { return iso; } };
+    async function refresh() {
+      try {
+        const r = await fetch("/api/state"); const s = await r.json();
+        document.getElementById("count").textContent = s.transactions.length + " rows";
+        const rows = document.getElementById("rows");
+        rows.innerHTML = s.transactions.length
+          ? s.transactions.map(t => `<tr><td>${fmtDate(t.posted_at)}</td><td class="desc">${esc(t.description)}</td><td class="amt">$${Number(t.amount).toFixed(2)}</td></tr>`).join("")
+          : '<tr><td colspan="3" class="empty">No transactions yet.</td></tr>';
+      } catch {}
+    }
+    async function resetState() { await fetch("/reset", { method: "POST" }); refresh(); }
+    refresh(); setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

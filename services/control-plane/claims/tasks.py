@@ -40,6 +40,27 @@ def run_detection_task(user_id: int | None = None, auto_verify: bool = True) -> 
     return {"detected": len(results), "created": new_ids}
 
 
+@shared_task
+def bank_sync_task(user_id: int) -> dict:
+    """Pull the user's bank statement, extract transactions, then run detection
+    + auto-verify on anything new — the 'Sync bank' pipeline end to end."""
+    from django.contrib.auth import get_user_model
+    from .connectors import sync_bank
+    from .detection import detect_all
+
+    user = get_user_model().objects.filter(pk=user_id).first()
+    if user is None:
+        return {"error": f"user {user_id} not found"}
+
+    synced = sync_bank(user)
+    found = detect_all(user_id)
+    results = found["price_hikes"] + found["duplicates"]
+    new_ids = [r["id"] for r in results if r["created"]]
+    for claim_id in new_ids:
+        verify_claim_task.delay(claim_id, "")
+    return {"synced": synced, "detected": len(results), "created": new_ids}
+
+
 @shared_task(bind=True, max_retries=5, default_retry_delay=20)
 def verify_claim_task(self, claim_id: int, situation: str = "") -> dict:
     """Run the Policy Verifier on one claim, in the background.

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AvenorDashboard, { claimFromBackend, mailFromBackend, subFromBackend, type Claim, type Mail, type Sub } from "@/components/ui/avenor-dashboard";
-import { approveClaim, detectClaims, fetchClaims, fetchMail, fetchSubscriptions, logout, markAllMailRead, markMailRead, rejectClaim, tokens, verifyClaim } from "@/lib/api";
+import { approveClaim, fetchClaims, fetchMail, fetchSubscriptions, logout, markAllMailRead, markMailRead, rejectClaim, syncBank, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -82,8 +82,8 @@ export default function DashboardPage() {
   }, [findBackendId, load]);
 
   const onScan = useCallback(async () => {
-    try { await detectClaims(); } catch { /* ignore */ }
-    // Detection + auto-verify run in the worker; reload a few times to catch them.
+    // Pull + extract the bank statement, then detect + verify — all in the worker.
+    try { await syncBank(); } catch { /* ignore */ }
     load();
     window.setTimeout(load, 2500);
     window.setTimeout(load, 6000);

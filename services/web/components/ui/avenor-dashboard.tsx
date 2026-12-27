@@ -1468,8 +1468,8 @@ function ClaimsView({ claims, onOpen, onScan }: { claims: Claim[]; onOpen: (id: 
             <input className="cb-input rounded-full pl-9 max-md:text-base" placeholder="Claim, merchant or type" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
           {onScan && (
-            <button type="button" onClick={runScan} disabled={scanning} className="cb-btn cb-btn-ink cb-btn-sm disabled:opacity-80 disabled:cursor-progress" title="Scan your charges for new price hikes">
-              {scanning ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" />Scanning…</> : <><Radar size={15} aria-hidden="true" />Scan now</>}
+            <button type="button" onClick={runScan} disabled={scanning} className="cb-btn cb-btn-ink cb-btn-sm disabled:opacity-80 disabled:cursor-progress" title="Pull your bank statement and check for price hikes & duplicate charges">
+              {scanning ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" />Syncing…</> : <><Radar size={15} aria-hidden="true" />Sync bank</>}
             </button>
           )}
         </div>
@@ -1977,7 +1977,7 @@ export default function AvenorDashboard({
     if (controlled) { toast("Claim rejected."); onReject?.(id); return; }
     setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null);
   };
-  const scan = () => { toast("Scanning your charges for price hikes…"); onScan?.(); };
+  const scan = () => { toast("Syncing your bank statement…"); onScan?.(); };
   const advance = (id: string) => {
     if (controlled) { toast("Running the policy check…"); onAdvance?.(id); return; }
     const c = localClaims.find((x) => x.id === id);

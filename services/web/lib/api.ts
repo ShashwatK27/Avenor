@@ -143,6 +143,12 @@ export async function detectClaims(): Promise<void> {
   if (!res.ok) throw new ApiError(res.status, "Scan failed.");
 }
 
+/** Pull + extract the user's bank statement, then detect + verify (async). */
+export async function syncBank(): Promise<void> {
+  const res = await authFetch("/api/connectors/bank/sync/", { method: "POST" });
+  if (!res.ok) throw new ApiError(res.status, "Bank sync failed.");
+}
+
 /* ── Mailbox (from EmailSerializer) ───────────────────────────────────── */
 export interface BackendEmail {
   id: number;

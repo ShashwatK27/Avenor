@@ -37,7 +37,7 @@ from .serializers import (
     SubscriptionSerializer,
     TransactionSerializer,
 )
-from .tasks import run_detection_task, submit_claim_task, verify_claim_task
+from .tasks import bank_sync_task, run_detection_task, submit_claim_task, verify_claim_task
 
 
 class OwnedByUserMixin:
@@ -288,6 +288,22 @@ def charge_webhook(request):
             "detection": "queued",
         },
         status=http_status.HTTP_201_CREATED,
+    )
+
+
+# =============================================================
+# Connectors: pull the user's financial activity from outside sources.
+# =============================================================
+@api_view(["POST"])
+def bank_sync(request):
+    """POST /api/connectors/bank/sync/
+    Pull THIS user's bank statement, extract transactions, and run detection +
+    auto-verify on anything new. Requires auth. 202 Accepted (runs async)."""
+    async_result = bank_sync_task.delay(request.user.id)
+    return Response(
+        {"status": "queued", "message": "Syncing your bank statement.",
+         "task_id": async_result.id},
+        status=http_status.HTTP_202_ACCEPTED,
     )
 
 

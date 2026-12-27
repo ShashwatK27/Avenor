@@ -231,3 +231,12 @@ DEMO_MERCHANTS = {
     'Amazon Prime': env('MERCHANT_AMAZON_PRIME_URL', 'http://merchant-amazon-prime:5000'),
     'NordVPN': env('MERCHANT_NORDVPN_URL', 'http://merchant-nordvpn:5000'),
 }
+
+# ----------------------------------------------------------------
+# Fake Bank API (services/fake-bank) — Avenor pulls the user's
+# statement from here and extracts transactions. A real bank /
+# aggregator API (Plaid, Account Aggregator) drops in behind the
+# same BankConnector later.
+# ----------------------------------------------------------------
+BANK_API_URL = env('BANK_API_URL', 'http://fake-bank:5000')
+BANK_API_TOKEN = env('BANK_API_TOKEN', 'dev-bank-token')
