@@ -37,6 +37,9 @@ CFG = MERCHANTS[SLUG]
 AVENOR_WEBHOOK_URL = os.environ.get(
     "AVENOR_WEBHOOK_URL", "http://control-plane:8000/api/webhooks/charge/"
 )
+AVENOR_MAIL_URL = os.environ.get(
+    "AVENOR_MAIL_URL", "http://control-plane:8000/api/webhooks/mail/"
+)
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "dev-webhook-secret-change-me")
 ACCOUNT_REF = os.environ.get("ACCOUNT_REF", "demo")
 USER_EMAIL = os.environ.get("DEMO_USER_EMAIL", "you@avenor.app")
@@ -78,17 +81,39 @@ def _log(msg):
 
 
 def _send_email(subject, body, kind, to=None):
-    """Record an email in this company's outbox (the 'company mail' side)."""
+    """Send an email: record it in THIS company's outbox, and deliver a copy to
+    the user's Avenor mailbox (the two-sided mail in the demo)."""
+    sender = f"billing@{SLUG}.example"
     with _LOCK:
         STATE["outbox"].insert(0, {
             "at": _iso(_now()),
             "to": to or USER_EMAIL,
-            "from": f"billing@{SLUG}.example",
+            "from": sender,
             "subject": subject,
             "body": body,
             "kind": kind,
         })
         del STATE["outbox"][200:]
+
+    # Deliver to the user's mailbox in Avenor (signed, like charges).
+    payload = {
+        "account_ref": ACCOUNT_REF,
+        "sender": sender,
+        "sender_name": CFG["name"],
+        "subject": subject,
+        "body": body,
+        "kind": kind,
+        "merchant_name": CFG["name"],
+    }
+    raw = json.dumps(payload).encode()
+    try:
+        requests.post(
+            AVENOR_MAIL_URL, data=raw,
+            headers={"Content-Type": "application/json", "X-Avenor-Signature": _sign(raw)},
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        _log(f"mail '{subject}' FAILED to deliver: {exc}")
 
 
 def _sign(body: bytes) -> str:

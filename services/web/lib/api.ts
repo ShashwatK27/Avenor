@@ -142,3 +142,31 @@ export async function detectClaims(): Promise<void> {
   const res = await authFetch("/api/claims/detect/", { method: "POST" });
   if (!res.ok) throw new ApiError(res.status, "Scan failed.");
 }
+
+/* ── Mailbox (from EmailSerializer) ───────────────────────────────────── */
+export interface BackendEmail {
+  id: number;
+  sender: string;
+  sender_name: string;
+  subject: string;
+  body: string;
+  kind: "receipt" | "price_notice" | "claim_approved" | "claim_denied" | "alert" | "message";
+  merchant_name: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export async function fetchMail(): Promise<BackendEmail[]> {
+  const res = await authFetch("/api/mail/");
+  if (!res.ok) throw new ApiError(res.status, "Could not load your mailbox.");
+  const data: Paginated<BackendEmail> | BackendEmail[] = await res.json();
+  return Array.isArray(data) ? data : data.results;
+}
+
+export async function markMailRead(id: number): Promise<void> {
+  await authFetch(`/api/mail/${id}/read/`, { method: "POST" });
+}
+
+export async function markAllMailRead(): Promise<void> {
+  await authFetch("/api/mail/read_all/", { method: "POST" });
+}

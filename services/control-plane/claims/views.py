@@ -29,10 +29,11 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Claim, Subscription, Transaction
+from .models import Claim, Email, Subscription, Transaction
 from .mongo import get_db
 from .serializers import (
     ClaimSerializer,
+    EmailSerializer,
     SubscriptionSerializer,
     TransactionSerializer,
 )
@@ -60,6 +61,28 @@ class SubscriptionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
 class TransactionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
     queryset = Transaction.objects.all()
     serializer_class = TransactionSerializer
+
+
+class MailViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
+    """The user's mailbox. Read-only to clients (mail arrives via the inbound
+    webhook, not by POST), plus actions to mark messages read."""
+    queryset = Email.objects.all()
+    serializer_class = EmailSerializer
+
+    @action(detail=False, methods=["post"])
+    def read_all(self, request):
+        """POST /api/mail/read_all/ — mark every unread message read."""
+        n = self.get_queryset().filter(is_read=False).update(is_read=True)
+        return Response({"marked_read": n})
+
+    @action(detail=True, methods=["post"])
+    def read(self, request, pk=None):
+        """POST /api/mail/<id>/read/ — mark one message read."""
+        email = self.get_object()
+        if not email.is_read:
+            email.is_read = True
+            email.save(update_fields=["is_read"])
+        return Response(EmailSerializer(email).data)
 
 
 class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
@@ -266,6 +289,40 @@ def charge_webhook(request):
         },
         status=http_status.HTTP_201_CREATED,
     )
+
+
+# =============================================================
+# Inbound mail: the bot companies (and Avenor) deliver email into the
+# user's mailbox here. Signed with the same HMAC secret as charges.
+# =============================================================
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def mail_inbound(request):
+    """POST /api/webhooks/mail/
+    Deliver one email to a user's mailbox. Body:
+    {account_ref, sender, sender_name, subject, body, kind, merchant_name}."""
+    if not _webhook_signature_ok(request):
+        return Response({"error": "Invalid or missing signature."},
+                        status=http_status.HTTP_401_UNAUTHORIZED)
+
+    payload = request.data
+    User = get_user_model()
+    user = (User.objects.filter(username=payload.get("account_ref")).first()
+            or User.objects.first())
+    if user is None:
+        return Response({"error": "no users exist to deliver mail to"},
+                        status=http_status.HTTP_400_BAD_REQUEST)
+
+    email = Email.objects.create(
+        user=user,
+        sender=payload.get("sender") or "",
+        sender_name=payload.get("sender_name") or payload.get("sender") or "Mail",
+        subject=payload.get("subject") or "(no subject)",
+        body=payload.get("body") or "",
+        kind=payload.get("kind") or "message",
+        merchant_name=payload.get("merchant_name") or "",
+    )
+    return Response({"id": email.id}, status=http_status.HTTP_201_CREATED)
 
 
 # =============================================================

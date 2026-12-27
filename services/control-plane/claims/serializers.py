@@ -9,7 +9,7 @@ approve/reject endpoints, never by a client PATCHing it to "RESOLVED".
 
 from rest_framework import serializers
 
-from .models import Claim, Subscription, Transaction
+from .models import Claim, Email, Subscription, Transaction
 
 
 class SubscriptionSerializer(serializers.ModelSerializer):
@@ -30,6 +30,20 @@ class TransactionSerializer(serializers.ModelSerializer):
             "mongo_event_id", "created_at",
         ]
         read_only_fields = ["created_at"]
+
+
+class EmailSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Email
+        fields = [
+            "id", "sender", "sender_name", "subject", "body",
+            "kind", "merchant_name", "is_read", "created_at",
+        ]
+        # The only thing a client may change is whether it's read.
+        read_only_fields = [
+            "sender", "sender_name", "subject", "body",
+            "kind", "merchant_name", "created_at",
+        ]
 
 
 class ClaimSerializer(serializers.ModelSerializer):

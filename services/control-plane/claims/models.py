@@ -181,6 +181,32 @@ class Claim(models.Model):
         return f"{self.claim_type} @ {self.merchant_name} [{self.status}]"
 
 
+class Email(models.Model):
+    """An email in the USER's mailbox. The bot companies deliver their receipts,
+    price notices and claim responses here (via the signed /api/webhooks/mail/
+    endpoint), and Avenor itself can drop in alerts. This is the user side of the
+    two-sided mail in the demo — the companies keep their own outbox."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="emails",
+    )
+    sender = models.CharField(max_length=160)        # address, e.g. billing@spotify.example
+    sender_name = models.CharField(max_length=120)   # display, e.g. "Spotify" or "Avenor"
+    subject = models.CharField(max_length=200)
+    body = models.TextField(blank=True, default="")
+    # receipt | price_notice | claim_approved | claim_denied | alert | message
+    kind = models.CharField(max_length=24, default="message")
+    merchant_name = models.CharField(max_length=120, blank=True, default="")
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.sender_name}: {self.subject} ({self.user})"
+
+
 class PolicyVerdict(models.Model):
     """A cached Policy-Verifier result for a (merchant, claim type) pair.
 

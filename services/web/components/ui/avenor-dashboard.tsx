@@ -45,6 +45,7 @@ import {
   Info,
   LayoutGrid,
   Loader2,
+  Mail as MailIcon,
   Moon,
   Radar,
   ReceiptText,
@@ -81,6 +82,10 @@ export interface AvenorDashboardProps {
   onScan?: () => void;
   /** Live subscriptions from the backend. When omitted, a demo seed is used. */
   subscriptions?: Sub[];
+  /** The user's mailbox. When provided, the Inbox tab shows real mail. */
+  mail?: Mail[];
+  onMarkRead?: (id: number) => void;
+  onMarkAllRead?: () => void;
 }
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -304,6 +309,28 @@ const SEED_SUBS: Sub[] = [
   { id: "s7", merchant: "Audible", hue: hueFor("Audible"), amount: 14.95, cycle: "MONTHLY", status: "CANCELLED" },
 ];
 const monthly = (s: Sub) => s.cycle === "YEARLY" ? s.amount / 12 : s.cycle === "WEEKLY" ? s.amount * 4.33 : s.amount;
+
+/* ── Mailbox ──────────────────────────────────────────────────────────── */
+export type MailKind = "receipt" | "price_notice" | "claim_approved" | "claim_denied" | "alert" | "message";
+export interface Mail {
+  id: number; senderName: string; sender: string; subject: string; body: string;
+  kind: MailKind; merchant: string; hue: number; read: boolean; at: string;
+}
+export function mailFromBackend(b: { id: number; sender: string; sender_name: string; subject: string; body: string; kind: MailKind; merchant_name: string; is_read: boolean; created_at: string }): Mail {
+  return {
+    id: b.id, senderName: b.sender_name || b.sender, sender: b.sender, subject: b.subject,
+    body: b.body, kind: b.kind, merchant: b.merchant_name,
+    hue: hueFor(b.merchant_name || b.sender_name || "Avenor"), read: b.is_read, at: b.created_at,
+  };
+}
+const MAIL_KIND_LABEL: Record<MailKind, string> = {
+  receipt: "Receipt", price_notice: "Price notice", claim_approved: "Claim approved",
+  claim_denied: "Claim declined", alert: "Alert", message: "Message",
+};
+const MAIL_KIND_TONE: Record<MailKind, string> = {
+  receipt: "var(--cb-faint)", price_notice: "var(--cb-warn)", claim_approved: "var(--cb-up)",
+  claim_denied: "var(--cb-down)", alert: "var(--cb-primary)", message: "var(--cb-faint)",
+};
 
 /* Live KPI figures computed straight from the claims (+ watched-sub count).
    Scope maps: Subscriptions = price-hike/cancellation, Refunds = refund/duplicate. */
@@ -1773,16 +1800,101 @@ function SubscriptionsView({ subs }: { subs: Sub[] }) {
   );
 }
 
-type View = "dashboard" | "claims" | "subscriptions" | "settings";
+const agoMin = (iso: string) => Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
+
+/* =========================================================================
+   Inbox — the user's mailbox. Receipts, price notices and claim responses
+   the bot companies delivered, newest first; click to read.
+   ========================================================================= */
+function InboxView({ mail, onOpen, onMarkAllRead }: { mail: Mail[]; onOpen: (id: number) => void; onMarkAllRead?: () => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const unread = mail.filter((m) => !m.read).length;
+  const toggle = (m: Mail) => {
+    const next = open === m.id ? null : m.id;
+    setOpen(next);
+    if (next !== null && !m.read) onOpen(m.id);
+  };
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="flex items-center justify-between gap-3">
+        <div>
+          <p className="cb-muted text-[12.5px] font-semibold">Mailbox</p>
+          <p className="text-[15px] tracking-[-0.01em]"><b className="font-semibold">{mail.length}</b> message{mail.length === 1 ? "" : "s"} · <b className="font-semibold">{unread}</b> unread</p>
+        </div>
+        {!!unread && onMarkAllRead && (
+          <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm" onClick={onMarkAllRead}>Mark all read</button>
+        )}
+      </section>
+
+      <Land i={1} className="cb-pane overflow-hidden" label="Inbox">
+        <ul className="m-0 list-none p-0">
+          {mail.map((m, i) => (
+            <motion.li
+              key={m.id}
+              className="border-b border-[var(--cb-line)] last:border-b-0"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: Math.min(i, 12) * 0.03 + 0.08 }}
+            >
+              <button type="button" onClick={() => toggle(m)} className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[var(--cb-surface-2)] max-sm:px-4">
+                <span className="relative flex-none">
+                  <span className="cb-thumb grid h-9 w-9 place-items-center rounded-[11px] text-[12px]" style={{ ["--h" as string]: String(m.hue) } as CSSProperties} aria-hidden="true">{initialsOf(m.senderName)}</span>
+                  {!m.read && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--cb-surface)] bg-[var(--cb-primary)]" aria-hidden="true" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <b className={`truncate text-[13.5px] ${m.read ? "font-medium" : "font-bold"}`}>{m.senderName}</b>
+                    <span className="hidden flex-none items-center gap-1 text-[11px] font-semibold sm:inline-flex" style={{ color: MAIL_KIND_TONE[m.kind] }}>
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: MAIL_KIND_TONE[m.kind] }} aria-hidden="true" />{MAIL_KIND_LABEL[m.kind]}
+                    </span>
+                  </span>
+                  <span className={`block truncate text-[13.5px] ${m.read ? "cb-muted" : "font-semibold"}`}>{m.subject}</span>
+                </span>
+                <span className="cb-faint flex-none whitespace-nowrap text-xs">{relTime(agoMin(m.at))}</span>
+              </button>
+              <AnimatePresence initial={false}>
+                {open === m.id && (
+                  <motion.div
+                    key="body"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="px-5 pb-4 pl-[68px] max-sm:pl-4">
+                      <p className="cb-faint mb-1.5 text-[12px]">from {m.sender}</p>
+                      <p className="text-[13.5px] leading-[1.6]">{m.body}</p>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.li>
+          ))}
+        </ul>
+        {!mail.length && (
+          <div className="grid place-items-center gap-2.5 px-4 py-16 text-center">
+            <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]"><MailIcon size={26} aria-hidden="true" /></span>
+            <b className="text-[16px] font-semibold">Your inbox is empty</b>
+            <p className="cb-muted max-w-[22rem] text-[13.5px] leading-[1.5]">Receipts, price-change notices and claim updates from your subscriptions will land here.</p>
+          </div>
+        )}
+      </Land>
+    </div>
+  );
+}
+
+type View = "dashboard" | "claims" | "inbox" | "subscriptions" | "settings";
 
 interface NavItem { id: View; label: string; icon: LucideIcon }
 const PAGES: Record<View, NavItem> = {
   dashboard: { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   claims: { id: "claims", label: "Claims", icon: ReceiptText },
+  inbox: { id: "inbox", label: "Inbox", icon: MailIcon },
   subscriptions: { id: "subscriptions", label: "Subscriptions", icon: Wallet },
   settings: { id: "settings", label: "Settings", icon: Settings },
 };
-const TITLES: Record<View, string> = { dashboard: "Dashboard", claims: "Claims", subscriptions: "Subscriptions", settings: "Settings" };
+const TITLES: Record<View, string> = { dashboard: "Dashboard", claims: "Claims", inbox: "Inbox", subscriptions: "Subscriptions", settings: "Settings" };
 
 export default function AvenorDashboard({
   brandName: brandProp = "Avenor",
@@ -1797,9 +1909,13 @@ export default function AvenorDashboard({
   onLogout,
   onScan,
   subscriptions: subsProp,
+  mail: mailProp,
+  onMarkRead,
+  onMarkAllRead,
 }: AvenorDashboardProps) {
   const controlled = claimsProp !== undefined;
   const subs = subsProp ?? SEED_SUBS;
+  const mail = mailProp ?? [];
   const watchedCount = subs.filter((s) => s.status === "ACTIVE").length;
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -1884,9 +2000,10 @@ export default function AvenorDashboard({
   const me = team[0];
   const unreadN = unread.size;
 
-  const TABS: View[] = ["dashboard", "claims", "subscriptions", "settings"];
+  const unreadMail = mail.filter((m) => !m.read).length;
+  const TABS: View[] = ["dashboard", "claims", "inbox", "subscriptions", "settings"];
   const curTab = TABS.includes(view) ? view : null;
-  const tabItems: PillItem<View>[] = TABS.map((id) => ({ id, label: PAGES[id].label, count: id === "claims" ? pendingN : undefined }));
+  const tabItems: PillItem<View>[] = TABS.map((id) => ({ id, label: PAGES[id].label, count: id === "claims" ? pendingN : id === "inbox" ? unreadMail : undefined }));
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1913,6 +2030,11 @@ export default function AvenorDashboard({
               <button type="button" onClick={() => go("claims")} aria-current={view === "claims" ? "page" : undefined} aria-label={`Claims, ${pendingN} pending`} className="cb-dock-btn">
                 <ReceiptText size={18} aria-hidden="true" />
                 {pendingN > 0 && <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{pendingN}</span>}
+              </button>
+              <button type="button" onClick={() => go("inbox")} aria-current={view === "inbox" ? "page" : undefined} aria-label={`Inbox${unreadMail ? `, ${unreadMail} unread` : ""}`} className="cb-dock-btn">
+                <MailIcon size={18} aria-hidden="true" />
+                {unreadMail > 0 && <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{unreadMail}</span>}
+                <span className="cb-tipr">Inbox</span>
               </button>
               <button type="button" onClick={() => go("subscriptions")} aria-current={view === "subscriptions" ? "page" : undefined} aria-label="Subscriptions" className="cb-dock-btn"><Wallet size={18} aria-hidden="true" /><span className="cb-tipr">Subscriptions</span></button>
               <button type="button" onClick={() => go("settings")} aria-current={view === "settings" ? "page" : undefined} aria-label="Settings" className="cb-dock-btn"><Settings size={18} aria-hidden="true" /></button>
@@ -2006,6 +2128,7 @@ export default function AvenorDashboard({
               <motion.div key={view} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
                 {view === "dashboard" && <DashboardView brandName={brandName} onGo={go} toast={toast} liveClaims={controlled ? claims : undefined} subsCount={watchedCount} />}
                 {view === "claims" && <ClaimsView claims={claims} onOpen={setOpenClaim} onScan={onScan ? scan : undefined} />}
+                {view === "inbox" && <InboxView mail={mail} onOpen={(id) => onMarkRead?.(id)} onMarkAllRead={onMarkAllRead} />}
                 {view === "subscriptions" && <SubscriptionsView subs={subs} />}
                 {view === "settings" && (
                   <div className="cb-pane grid place-items-center gap-2 p-16 text-center">

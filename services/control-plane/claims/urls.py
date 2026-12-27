@@ -9,9 +9,11 @@ from rest_framework.routers import DefaultRouter
 
 from .views import (
     ClaimViewSet,
+    MailViewSet,
     SubscriptionViewSet,
     TransactionViewSet,
     charge_webhook,
+    mail_inbound,
     mock_merchant_claim,
 )
 
@@ -19,8 +21,11 @@ router = DefaultRouter()
 router.register(r"claims", ClaimViewSet, basename="claim")
 router.register(r"subscriptions", SubscriptionViewSet, basename="subscription")
 router.register(r"transactions", TransactionViewSet, basename="transaction")
+router.register(r"mail", MailViewSet, basename="mail")
 
-urlpatterns = router.urls + [
+# Explicit paths FIRST so e.g. /webhooks/mail/ isn't captured by a router route.
+urlpatterns = [
     path("webhooks/charge/", charge_webhook, name="charge-webhook"),
+    path("webhooks/mail/", mail_inbound, name="mail-inbound"),
     path("mock-merchant/claims/", mock_merchant_claim, name="mock-merchant-claim"),
-]
+] + router.urls

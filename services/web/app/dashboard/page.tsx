@@ -2,23 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import AvenorDashboard, { claimFromBackend, subFromBackend, type Claim, type Sub } from "@/components/ui/avenor-dashboard";
-import { approveClaim, detectClaims, fetchClaims, fetchSubscriptions, logout, rejectClaim, tokens, verifyClaim } from "@/lib/api";
+import AvenorDashboard, { claimFromBackend, mailFromBackend, subFromBackend, type Claim, type Mail, type Sub } from "@/components/ui/avenor-dashboard";
+import { approveClaim, detectClaims, fetchClaims, fetchMail, fetchSubscriptions, logout, markAllMailRead, markMailRead, rejectClaim, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [subs, setSubs] = useState<Sub[]>([]);
+  const [mail, setMail] = useState<Mail[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [userName, setUserName] = useState("there");
   const alive = useRef(true);
 
   const load = useCallback(async () => {
     try {
-      const [claimData, subData] = await Promise.all([fetchClaims(), fetchSubscriptions().catch(() => [])]);
+      const [claimData, subData, mailData] = await Promise.all([
+        fetchClaims(),
+        fetchSubscriptions().catch(() => []),
+        fetchMail().catch(() => []),
+      ]);
       if (!alive.current) return;
       setClaims(claimData.map(claimFromBackend));
       setSubs(subData.map(subFromBackend));
+      setMail(mailData.map(mailFromBackend));
       setError(null);
     } catch (e) {
       if (!alive.current) return;
@@ -83,6 +89,16 @@ export default function DashboardPage() {
     window.setTimeout(load, 6000);
   }, [load]);
 
+  const onMarkRead = useCallback(async (id: number) => {
+    setMail((ms) => ms.map((m) => (m.id === id ? { ...m, read: true } : m)));  // optimistic
+    try { await markMailRead(id); } catch { /* polling reconciles */ }
+  }, []);
+
+  const onMarkAllRead = useCallback(async () => {
+    setMail((ms) => ms.map((m) => ({ ...m, read: true })));
+    try { await markAllMailRead(); } catch { /* ignore */ }
+  }, []);
+
   const onLogout = useCallback(() => { logout(); router.replace("/login"); }, [router]);
 
   if (claims === null) {
@@ -101,10 +117,13 @@ export default function DashboardPage() {
       userName={userName}
       claims={claims}
       subscriptions={subs}
+      mail={mail}
       onApprove={onApprove}
       onReject={onReject}
       onAdvance={onAdvance}
       onScan={onScan}
+      onMarkRead={onMarkRead}
+      onMarkAllRead={onMarkAllRead}
       onLogout={onLogout}
     />
   );
