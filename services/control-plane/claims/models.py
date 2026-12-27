@@ -181,6 +181,32 @@ class Claim(models.Model):
         return f"{self.claim_type} @ {self.merchant_name} [{self.status}]"
 
 
+class PolicyVerdict(models.Model):
+    """A cached Policy-Verifier result for a (merchant, claim type) pair.
+
+    The grounded verdict for, say, a Netflix price hike is the same every time
+    (the policy doesn't change between claims), so we compute it with Gemini
+    ONCE and reuse it. This is the main cure for slow policy checks: the first
+    claim of a kind pays the LLM latency; every claim after it is instant.
+    Clearing this row (or the admin 'recheck') forces a fresh verification."""
+
+    merchant_name = models.CharField(max_length=120)
+    claim_type = models.CharField(max_length=20, choices=Claim.ClaimType.choices)
+    eligible = models.BooleanField()
+    cited_clause = models.TextField(blank=True, default="")
+    reasoning = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        # One cached verdict per merchant + claim type.
+        unique_together = ("merchant_name", "claim_type")
+
+    def __str__(self):
+        verdict = "eligible" if self.eligible else "not eligible"
+        return f"{self.merchant_name} / {self.claim_type}: {verdict} (cached)"
+
+
 class PolicyChunk(models.Model):
     """A small piece of a merchant/airline policy, plus its embedding.
 

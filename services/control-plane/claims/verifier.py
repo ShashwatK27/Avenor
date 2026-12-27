@@ -16,7 +16,7 @@ from pgvector.django import CosineDistance
 
 from .embeddings import embed_text
 from .llm import generate_json
-from .models import Claim, PolicyChunk
+from .models import Claim, PolicyChunk, PolicyVerdict
 
 _PROMPT = """You are a careful refund/cancellation eligibility checker for the merchant "{merchant}".
 
@@ -88,7 +88,18 @@ def _situation_for(claim: Claim) -> str:
     return templates.get(claim.claim_type, f"A claim against {claim.merchant_name}.")
 
 
-def verify_and_advance(claim: Claim, situation: str = "") -> dict:
+def cached_verdict(merchant: str, claim_type: str) -> dict | None:
+    """Return the stored verdict for this (merchant, claim type), or None."""
+    row = (PolicyVerdict.objects
+           .filter(merchant_name__iexact=merchant, claim_type=claim_type)
+           .first())
+    if not row:
+        return None
+    return {"eligible": row.eligible, "cited_clause": row.cited_clause,
+            "reasoning": row.reasoning, "cached": True}
+
+
+def verify_and_advance(claim: Claim, situation: str = "", *, use_cache: bool = True) -> dict:
     """Run the Policy Verifier on a DETECTED claim, record the cited clause,
     and move the claim along the state machine based on the verdict:
 
@@ -97,9 +108,25 @@ def verify_and_advance(claim: Claim, situation: str = "") -> dict:
 
     The state machine itself refuses any illegal jump, so this function can
     never push a claim straight to SUBMITTED — the human gate always stands.
-    Returns the verdict dict. Reusable by the API and (later) LangGraph."""
+
+    The verdict is cached per (merchant, claim type): the first claim of a kind
+    calls Gemini; the rest reuse the stored verdict and resolve instantly. Pass
+    use_cache=False to force a fresh check. Returns the verdict dict."""
     situation = situation or _situation_for(claim)
-    verdict = verify_claim(claim.merchant_name, situation)
+
+    verdict = cached_verdict(claim.merchant_name, claim.claim_type) if use_cache else None
+    if verdict is None:
+        verdict = verify_claim(claim.merchant_name, situation)
+        # Remember it so the next claim of this kind is instant.
+        PolicyVerdict.objects.update_or_create(
+            merchant_name=claim.merchant_name,
+            claim_type=claim.claim_type,
+            defaults={
+                "eligible": bool(verdict.get("eligible")),
+                "cited_clause": verdict.get("cited_clause") or "",
+                "reasoning": verdict.get("reasoning") or "",
+            },
+        )
 
     # Save the exact clause the AI relied on, so the UI can show "why".
     claim.policy_citation = verdict.get("cited_clause") or ""
