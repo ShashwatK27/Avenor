@@ -12,9 +12,12 @@ A ViewSet bundles the standard endpoints for a model:
 we add the all-important human-approval gate.
 """
 
+import hashlib
+import hmac
 import uuid
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -177,16 +180,38 @@ def register(request):
 # =============================================================
 # Webhook ingestion (Feature 1): simulated billing feed.
 # This is a MACHINE endpoint — external systems POST here, so it's
-# AllowAny (no JWT). In production you'd verify a shared secret /
-# signature header instead. It demonstrates the two-database pattern:
+# AllowAny (no user JWT) but gated by an HMAC shared-secret signature
+# (see _webhook_signature_ok). It demonstrates the two-database pattern:
 #   raw payload -> MongoDB   |   clean fields -> PostgreSQL
 # =============================================================
+def _webhook_signature_ok(request) -> bool:
+    """Verify the shared-secret HMAC on an incoming webhook.
+
+    The sender signs the RAW request body with HMAC-SHA256 under WEBHOOK_SECRET
+    and sends it as `X-Avenor-Signature: sha256=<hex>`. We recompute it and
+    compare in constant time (hmac.compare_digest) so a forged or tampered
+    payload is rejected. If no secret is configured the check is skipped (dev)."""
+    secret = settings.WEBHOOK_SECRET
+    if not secret:
+        return True
+    sent = request.headers.get("X-Avenor-Signature", "")
+    expected = "sha256=" + hmac.new(secret.encode(), request.body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sent, expected)
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def charge_webhook(request):
     """POST /api/webhooks/charge/
     Accepts a messy charge event, stores it raw in Mongo, then
-    normalizes the useful bits into a Postgres Transaction."""
+    normalizes the useful bits into a Postgres Transaction.
+
+    AllowAny (no user JWT) because an external billing system calls it — but it
+    must carry a valid HMAC signature, so it isn't open to the world."""
+    if not _webhook_signature_ok(request):
+        return Response({"error": "Invalid or missing webhook signature."},
+                        status=http_status.HTTP_401_UNAUTHORIZED)
+
     payload = request.data
 
     # --- 1) Store the RAW payload verbatim in MongoDB (nothing lost) ---

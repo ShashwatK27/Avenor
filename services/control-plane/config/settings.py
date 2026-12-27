@@ -208,3 +208,11 @@ MOCK_MERCHANT_URL = env(
     'MOCK_MERCHANT_URL',
     'http://control-plane:8000/api/mock-merchant/claims/',
 )
+
+# ----------------------------------------------------------------
+# Webhook signing secret. Incoming charge webhooks must carry an
+# HMAC-SHA256 signature of the raw body under this key (header
+# X-Avenor-Signature: sha256=<hex>). Set a strong value in .env for
+# anything real; empty disables the check (local dev only).
+# ----------------------------------------------------------------
+WEBHOOK_SECRET = env('WEBHOOK_SECRET', 'dev-webhook-secret-change-me')
