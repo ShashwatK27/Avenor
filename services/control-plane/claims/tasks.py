@@ -62,6 +62,25 @@ def bank_sync_task(user_id: int) -> dict:
     return {"synced": synced, "email": emailed, "detected": len(results), "created": new_ids}
 
 
+@shared_task
+def cancel_subscription_task(merchant_name: str, user_id: int) -> dict:
+    """Tell the merchant to cancel (best effort). The merchant emails the user a
+    cancellation confirmation from its side. Avenor has already flipped the
+    subscription to CANCELLED, so this is just the outbound notice."""
+    from django.contrib.auth import get_user_model
+
+    base = settings.DEMO_MERCHANTS.get(merchant_name)
+    if not base:
+        return {"merchant": merchant_name, "sent": False, "reason": "no merchant url"}
+    user = get_user_model().objects.filter(pk=user_id).first()
+    account_ref = user.username if user else "demo"
+    try:
+        resp = requests.post(f"{base}/cancel", json={"account_ref": account_ref}, timeout=10)
+        return {"merchant": merchant_name, "sent": resp.ok, "status": resp.status_code}
+    except requests.RequestException as exc:
+        return {"merchant": merchant_name, "sent": False, "error": str(exc)}
+
+
 @shared_task(bind=True, max_retries=5, default_retry_delay=20)
 def verify_claim_task(self, claim_id: int, situation: str = "") -> dict:
     """Run the Policy Verifier on one claim, in the background.

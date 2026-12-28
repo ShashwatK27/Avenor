@@ -76,6 +76,7 @@ export interface AvenorDashboardProps {
    *  built-in simulation and should hit the Django endpoints + refetch. */
   onApprove?: (id: string) => void;
   onReject?: (id: string) => void;
+  onCancel?: (id: string) => void;
   onAdvance?: (id: string) => void;
   onLogout?: () => void;
   /** Kick a backend scan for new price-hike claims (adds a "Scan now" button). */
@@ -1562,7 +1563,7 @@ function Sheet({ open, onClose, title, children, footer }: { open: boolean; onCl
   );
 }
 
-function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim: Claim | null; onClose: () => void; onApprove: (id: string) => void; onReject: (id: string) => void; onAdvance: (id: string) => void }) {
+function ClaimSheet({ claim, onClose, onApprove, onReject, onCancel, onAdvance }: { claim: Claim | null; onClose: () => void; onApprove: (id: string) => void; onReject: (id: string) => void; onCancel: (id: string) => void; onAdvance: (id: string) => void }) {
   const [held, setHeld] = useState<Claim | null>(claim);
   useEffect(() => { if (claim) setHeld(claim); }, [claim]);
   const c = claim ?? held;
@@ -1572,7 +1573,7 @@ function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim:
   // Which action is in flight, so its button can show a spinner. The verdict
   // (and the executor) run on the backend and can take tens of seconds, so the
   // button must clearly read as "working" rather than look dead.
-  const [pending, setPending] = useState<null | "approve" | "reject" | "advance">(null);
+  const [pending, setPending] = useState<null | "approve" | "reject" | "cancel" | "advance">(null);
   // The action landed once the claim's status changes (polling picks it up) — or
   // a different claim opened. Either way, stop spinning.
   useEffect(() => { setPending(null); }, [c?.status, c?.id]);
@@ -1583,7 +1584,7 @@ function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim:
     const t = setTimeout(() => setPending(null), 90000);
     return () => clearTimeout(t);
   }, [pending]);
-  const act = (kind: "approve" | "reject" | "advance", fn: (id: string) => void) => {
+  const act = (kind: "approve" | "reject" | "cancel" | "advance", fn: (id: string) => void) => {
     if (!c || pending) return;
     setPending(kind);
     fn(c.id);
@@ -1599,8 +1600,13 @@ function ClaimSheet({ claim, onClose, onApprove, onReject, onAdvance }: { claim:
           <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm disabled:opacity-60 disabled:pointer-events-none" disabled={busy} onClick={() => act("reject", onReject)}>
             {pending === "reject" ? <>{spin}Rejecting…</> : "Reject"}
           </button>
+          {c.type === "PRICE_HIKE" && (
+            <button type="button" className="cb-btn cb-btn-sm disabled:opacity-60 disabled:pointer-events-none" style={{ color: "var(--cb-down)", borderColor: "color-mix(in srgb, var(--cb-down) 40%, transparent)" }} disabled={busy} onClick={() => act("cancel", onCancel)}>
+              {pending === "cancel" ? <>{spin}Cancelling…</> : <><Ban size={16} aria-hidden="true" />Cancel subscription</>}
+            </button>
+          )}
           <button type="button" className="cb-btn cb-btn-up disabled:opacity-80 disabled:cursor-progress" disabled={busy} onClick={() => act("approve", onApprove)}>
-            {pending === "approve" ? <>{spin}Filing…</> : <><Check size={16} aria-hidden="true" />Approve &amp; file</>}
+            {pending === "approve" ? <>{spin}Filing…</> : <><Check size={16} aria-hidden="true" />{c.type === "PRICE_HIKE" ? "Dispute" : "Approve & file"}</>}
           </button>
         </>
       );
@@ -1809,6 +1815,7 @@ export default function AvenorDashboard({
   claims: claimsProp,
   onApprove,
   onReject,
+  onCancel,
   onAdvance,
   onLogout,
   onScan,
@@ -1879,6 +1886,10 @@ export default function AvenorDashboard({
   const reject = (id: string) => {
     if (controlled) { toast("Claim rejected."); onReject?.(id); return; }
     setStatus(id, "REJECTED", "You", "Claim rejected."); setOpenClaim(null);
+  };
+  const cancel = (id: string) => {
+    if (controlled) { toast("Cancelling the subscription…"); onCancel?.(id); return; }
+    setStatus(id, "REJECTED", "You", "Cancelled the subscription instead of disputing."); setOpenClaim(null);
   };
   const scan = () => { toast("Syncing your bank statement…"); onScan?.(); };
   const advance = (id: string) => {
@@ -2053,7 +2064,7 @@ export default function AvenorDashboard({
           </main>
         </div>
 
-        <ClaimSheet claim={claims.find((c) => c.id === openClaim) ?? null} onClose={() => setOpenClaim(null)} onApprove={approve} onReject={reject} onAdvance={advance} />
+        <ClaimSheet claim={claims.find((c) => c.id === openClaim) ?? null} onClose={() => setOpenClaim(null)} onApprove={approve} onReject={reject} onCancel={cancel} onAdvance={advance} />
 
         <div className="pointer-events-none fixed inset-x-3 bottom-[92px] z-[90] grid justify-items-center gap-2 lg:bottom-[18px]" role="status" aria-live="polite">
           <AnimatePresence>

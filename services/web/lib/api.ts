@@ -112,6 +112,13 @@ export async function rejectClaim(id: number): Promise<BackendClaim> {
   return res.json();
 }
 
+/** Cancel the subscription behind a price-hike claim (instead of disputing). */
+export async function cancelClaim(id: number): Promise<BackendClaim> {
+  const res = await authFetch(`/api/claims/${id}/cancel/`, { method: "POST" });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? "Cancel failed.");
+  return res.json();
+}
+
 /* ── Subscriptions (from SubscriptionSerializer) ──────────────────────── */
 export interface BackendSubscription {
   id: number;

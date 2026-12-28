@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AvenorDashboard, { claimFromBackend, notifFromBackend, subFromBackend, type Claim, type Notif, type Sub } from "@/components/ui/avenor-dashboard";
-import { approveClaim, fetchClaims, fetchNotifications, fetchSubscriptions, logout, markAllNotifsRead, markNotifRead, rejectClaim, syncBank, tokens, verifyClaim } from "@/lib/api";
+import { approveClaim, cancelClaim, fetchClaims, fetchNotifications, fetchSubscriptions, logout, markAllNotifsRead, markNotifRead, rejectClaim, syncBank, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -72,6 +72,15 @@ export default function DashboardPage() {
     load();
   }, [findBackendId, load, optimistic]);
 
+  const onCancel = useCallback(async (id: string) => {
+    const bid = findBackendId(id);
+    if (bid == null) return;
+    optimistic(id, "REJECTED");  // the hike claim closes; a cancellation record appears
+    try { await cancelClaim(bid); } catch { /* polling reconciles */ }
+    load();
+    window.setTimeout(load, 1500);
+  }, [findBackendId, load, optimistic]);
+
   const onAdvance = useCallback(async (id: string) => {
     const bid = findBackendId(id);
     if (bid == null) return;
@@ -120,6 +129,7 @@ export default function DashboardPage() {
       notifications={notifs}
       onApprove={onApprove}
       onReject={onReject}
+      onCancel={onCancel}
       onAdvance={onAdvance}
       onScan={onScan}
       onMarkNotifRead={onMarkNotifRead}

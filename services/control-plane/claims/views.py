@@ -38,7 +38,13 @@ from .serializers import (
     SubscriptionSerializer,
     TransactionSerializer,
 )
-from .tasks import bank_sync_task, run_detection_task, submit_claim_task, verify_claim_task
+from .tasks import (
+    bank_sync_task,
+    cancel_subscription_task,
+    run_detection_task,
+    submit_claim_task,
+    verify_claim_task,
+)
 
 
 class OwnedByUserMixin:
@@ -187,6 +193,55 @@ class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         return Response(ClaimSerializer(claim).data)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        """POST /api/claims/<id>/cancel/
+        The 'cancel instead of dispute' choice on a price hike: stop the
+        subscription so the user isn't overpaying going forward. We close the
+        dispute path on the hike claim, mark the subscription CANCELLED, record
+        a resolved CANCELLATION claim, and tell the merchant (background)."""
+        claim = self.get_object()
+        if claim.claim_type != Claim.ClaimType.PRICE_HIKE:
+            return Response({"error": "Only a price-hike claim can be cancelled this way."},
+                            status=http_status.HTTP_400_BAD_REQUEST)
+        if claim.status in (Claim.Status.SUBMITTED, Claim.Status.RESOLVED, Claim.Status.REJECTED):
+            return Response({"error": f"This claim is already {claim.status.lower()}."},
+                            status=http_status.HTTP_400_BAD_REQUEST)
+
+        sub = Subscription.objects.filter(
+            user=claim.user, merchant_name=claim.merchant_name,
+        ).first()
+        monthly = sub.current_amount if sub else claim.estimated_refund
+        if sub:
+            sub.status = Subscription.Status.CANCELLED
+            sub.save(update_fields=["status"])
+
+        # Close the dispute path on the hike claim (we chose to cancel instead).
+        # REJECTED is reachable directly from DETECTED/POLICY_CHECKED/PENDING_APPROVAL.
+        claim.transition_to(Claim.Status.REJECTED)
+
+        # The positive record: a resolved CANCELLATION claim.
+        ref = f"CXL-{uuid.uuid4().hex[:8].upper()}"
+        rec = Claim.objects.create(
+            user=claim.user, merchant_name=claim.merchant_name,
+            claim_type=Claim.ClaimType.CANCELLATION,
+            estimated_refund=monthly, merchant_reference=ref,
+        )
+        for step in (Claim.Status.POLICY_CHECKED, Claim.Status.PENDING_APPROVAL,
+                     Claim.Status.SUBMITTED, Claim.Status.RESOLVED):
+            rec.transition_to(step)
+
+        from .notifications import notify
+        notify(claim.user,
+               f"Subscription cancelled at {claim.merchant_name}",
+               f"You'll stop paying ${monthly}/mo. Confirmation {ref}.",
+               kind="cancelled", claim=rec)
+
+        # Tell the merchant in the background (best effort; sends the user a
+        # cancellation confirmation email from their side).
+        cancel_subscription_task.delay(claim.merchant_name, claim.user.id)
+        return Response(ClaimSerializer(rec).data, status=http_status.HTTP_201_CREATED)
 
 
 # =============================================================

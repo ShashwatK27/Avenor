@@ -260,6 +260,25 @@ def claims():
 
 
 # =============================================================
+# POST /cancel — Avenor cancels the user's subscription with us.
+# =============================================================
+@app.post("/cancel")
+def cancel():
+    reference = f"CXL-{os.urandom(4).hex().upper()}"
+    with _LOCK:
+        STATE["cancelled"] = True
+    _send_email(
+        subject=f"Your {CFG['name']} subscription is cancelled",
+        body=(f"We've cancelled your {CFG['name']} subscription at your request. "
+              f"You won't be billed again. Confirmation {reference}."),
+        kind="message",
+    )
+    _log(f"subscription CANCELLED by user via Avenor -> {reference}")
+    return jsonify({"ok": True, "reference": reference,
+                    "summary": "Subscription cancelled"})
+
+
+# =============================================================
 # Console + support
 # =============================================================
 @app.get("/")
