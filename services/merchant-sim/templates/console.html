@@ -88,9 +88,15 @@
           <div class="inrow"><span>$</span><input id="dupAmt" type="number" step="0.01" min="0" /></div>
           <button class="primary" onclick="doDuplicate()">Double-bill</button>
         </div>
+        <div class="act">
+          <h3>Free trial</h3>
+          <p>Email a trial welcome — no charge. Only Avenor's email connector can spot this.</p>
+          <div class="inrow"><span>days</span><input id="trialDays" type="number" step="1" min="1" value="30" /></div>
+          <button class="primary" onclick="doTrial()">Start free trial</button>
+        </div>
       </div>
       <div class="bar"><button onclick="resetState()">Reset this company</button>
-        <span class="muted">Charges flow to Avenor as signed webhooks.</span></div>
+        <span class="muted">Charges post to the bank; receipts &amp; notices email the user. Avenor syncs both.</span></div>
     </section>
   </div>
 
@@ -186,6 +192,7 @@
     function doCharge() { setStatus("Charging…"); post("/charge", { amount: num("chargeAmt") }); }
     function doHike() { setStatus("Raising price…"); post("/hike", { new_price: num("hikeAmt") }); }
     function doDuplicate() { setStatus("Double-billing…"); post("/duplicate", { amount: num("dupAmt") }); }
+    function doTrial() { setStatus("Starting trial…"); post("/trial", { days: num("trialDays") }); }
     async function resetState() { await fetch("/reset", { method: "POST" }); inited = false; setStatus("Reset."); refresh(); }
 
     refresh();

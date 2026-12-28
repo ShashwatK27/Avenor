@@ -42,10 +42,10 @@ def run_detection_task(user_id: int | None = None, auto_verify: bool = True) -> 
 
 @shared_task
 def bank_sync_task(user_id: int) -> dict:
-    """Pull the user's bank statement, extract transactions, then run detection
-    + auto-verify on anything new — the 'Sync bank' pipeline end to end."""
+    """The 'Sync' pipeline end to end: read the user's connectors (bank + email),
+    then run detection + auto-verify on anything new."""
     from django.contrib.auth import get_user_model
-    from .connectors import sync_bank
+    from .connectors import ingest_email, sync_bank
     from .detection import detect_all
 
     user = get_user_model().objects.filter(pk=user_id).first()
@@ -53,12 +53,13 @@ def bank_sync_task(user_id: int) -> dict:
         return {"error": f"user {user_id} not found"}
 
     synced = sync_bank(user)
+    emailed = ingest_email(user)
     found = detect_all(user_id)
     results = found["price_hikes"] + found["duplicates"]
     new_ids = [r["id"] for r in results if r["created"]]
     for claim_id in new_ids:
         verify_claim_task.delay(claim_id, "")
-    return {"synced": synced, "detected": len(results), "created": new_ids}
+    return {"synced": synced, "email": emailed, "detected": len(results), "created": new_ids}
 
 
 @shared_task(bind=True, max_retries=5, default_retry_delay=20)

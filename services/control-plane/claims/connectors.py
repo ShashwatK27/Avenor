@@ -19,7 +19,8 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import Subscription, Transaction
+from .models import Email, Subscription, Transaction
+from .notifications import notify
 
 # How a messy bank descriptor maps to a clean merchant name. First match wins.
 # A real connector would use fuzzy matching / an LLM for the long tail; the
@@ -80,3 +81,37 @@ def sync_bank(user) -> dict:
         )
         created += 1
     return {"created": created, "seen": len(rows)}
+
+
+# =====================================================================
+# Email connector — reads the user's (simulated) inbox. Where the bank
+# sees money that already moved, email sees things the bank can't:
+# subscriptions you signed up for and FREE TRIALS that haven't billed yet.
+# A real Gmail/IMAP connector drops in behind the same shape.
+# =====================================================================
+def ingest_email(user) -> dict:
+    """Parse not-yet-processed inbox messages: discover the subscription behind
+    each one, and flag free trials so they aren't forgotten. Returns counts."""
+    discovered = 0
+    trials = 0
+    pending = Email.objects.filter(user=user, ingested=False).order_by("created_at")
+    for em in pending:
+        merchant = (em.merchant_name or "").strip()
+        if merchant:
+            sub, created = Subscription.objects.get_or_create(
+                user=user, merchant_name=merchant,
+                defaults={"current_amount": Decimal("0"),
+                          "status": Subscription.Status.ACTIVE},
+            )
+            if created:
+                discovered += 1
+            if em.kind == "trial":
+                trials += 1
+                notify(user,
+                       f"Free trial started at {merchant}",
+                       "Avenor is tracking it and will warn you before it "
+                       "converts to a paid plan — so it's not a forgotten charge.",
+                       kind="info")
+        em.ingested = True
+        em.save(update_fields=["ingested"])
+    return {"discovered": discovered, "trials": trials}

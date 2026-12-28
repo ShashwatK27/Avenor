@@ -224,10 +224,13 @@ class Email(models.Model):
     sender_name = models.CharField(max_length=120)   # display, e.g. "Spotify" or "Avenor"
     subject = models.CharField(max_length=200)
     body = models.TextField(blank=True, default="")
-    # receipt | price_notice | claim_approved | claim_denied | alert | message
+    # receipt | price_notice | trial | claim_approved | claim_denied | alert | message
     kind = models.CharField(max_length=24, default="message")
     merchant_name = models.CharField(max_length=120, blank=True, default="")
     is_read = models.BooleanField(default=False)
+    # Whether the EmailConnector has already parsed this message (discovered its
+    # subscription / read its notice), so re-syncing doesn't process it twice.
+    ingested = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

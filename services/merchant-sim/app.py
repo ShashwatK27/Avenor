@@ -179,6 +179,21 @@ def hike():
                     "summary": f"Silent hike ${old:.2f} \u2192 ${new:.2f}"})
 
 
+@app.post("/trial")
+def trial():
+    """Start a FREE trial: email a welcome notice, but DON'T bill. Nothing hits
+    the bank — so only Avenor's email connector can discover this subscription."""
+    days = int((request.get_json(silent=True) or {}).get("days", 30))
+    _send_email(
+        subject=f"Your {CFG['name']} free trial has started",
+        body=(f"Welcome! Your {days}-day free trial of {CFG['name']} is active. "
+              f"We'll convert it to a paid plan at ${_get_price():.2f} when it ends."),
+        kind="trial",
+    )
+    _log(f"free trial started ({days} days) — no charge")
+    return jsonify({"ok": True, "summary": f"Free trial started ({days} days)"})
+
+
 @app.post("/duplicate")
 def duplicate():
     """Double-bill: two identical charges moments apart."""
