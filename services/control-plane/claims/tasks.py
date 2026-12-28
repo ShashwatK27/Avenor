@@ -45,15 +45,36 @@ def bank_sync_task(user_id: int) -> dict:
     """The 'Sync' pipeline end to end: read the user's connectors (bank + email),
     then run detection + auto-verify on anything new."""
     from django.contrib.auth import get_user_model
+    from django.utils import timezone
     from .connectors import ingest_email, sync_bank
     from .detection import detect_all
+    from .models import Connection
 
     user = get_user_model().objects.filter(pk=user_id).first()
     if user is None:
         return {"error": f"user {user_id} not found"}
 
-    synced = sync_bank(user)
-    emailed = ingest_email(user)
+    # Ensure the two connections exist (connected by default), then sync only the
+    # ones the user has left connected — the Settings page can disconnect either.
+    bank_conn, _ = Connection.objects.get_or_create(
+        user=user, provider=Connection.Provider.BANK,
+        defaults={"label": "Northwind Bank"})
+    email_conn, _ = Connection.objects.get_or_create(
+        user=user, provider=Connection.Provider.EMAIL,
+        defaults={"label": f"{user.username}@demo.inbox"})
+
+    synced = {"created": 0, "seen": 0}
+    emailed = {"discovered": 0, "trials": 0}
+    now = timezone.now()
+    if bank_conn.connected:
+        synced = sync_bank(user)
+        bank_conn.last_synced_at = now
+        bank_conn.save(update_fields=["last_synced_at"])
+    if email_conn.connected:
+        emailed = ingest_email(user)
+        email_conn.last_synced_at = now
+        email_conn.save(update_fields=["last_synced_at"])
+
     found = detect_all(user_id)
     results = found["price_hikes"] + found["duplicates"]
     new_ids = [r["id"] for r in results if r["created"]]

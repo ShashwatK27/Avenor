@@ -181,3 +181,25 @@ export async function markNotifRead(id: number): Promise<void> {
 export async function markAllNotifsRead(): Promise<void> {
   await authFetch("/api/notifications/read_all/", { method: "POST" });
 }
+
+/* ── Connections (linked data sources: bank, email) ───────────────────── */
+export interface BackendConnection {
+  id: number;
+  provider: "bank" | "email";
+  label: string;
+  connected: boolean;
+  last_synced_at: string | null;
+  created_at: string;
+}
+
+export async function fetchConnections(): Promise<BackendConnection[]> {
+  const res = await authFetch("/api/connections/");
+  if (!res.ok) throw new ApiError(res.status, "Could not load your connections.");
+  const data: Paginated<BackendConnection> | BackendConnection[] = await res.json();
+  return Array.isArray(data) ? data : data.results;
+}
+
+export async function setConnection(id: number, connected: boolean): Promise<void> {
+  const path = connected ? "connect" : "disconnect";
+  await authFetch(`/api/connections/${id}/${path}/`, { method: "POST" });
+}

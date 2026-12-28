@@ -44,11 +44,15 @@ import {
   Clock,
   Download,
   Info,
+  Landmark,
   LayoutGrid,
   Loader2,
+  LogOut,
+  Mail,
   Moon,
   Radar,
   ReceiptText,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -87,6 +91,9 @@ export interface AvenorDashboardProps {
   notifications?: Notif[];
   onMarkNotifRead?: (id: number) => void;
   onMarkAllNotifsRead?: () => void;
+  /** Linked data sources for the Settings page. */
+  connections?: Conn[];
+  onToggleConnection?: (id: number, connected: boolean) => void;
 }
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -327,6 +334,15 @@ const NOTIF_TONE: Record<NotifKind, string> = {
   hike: "var(--cb-warn)", duplicate: "var(--cb-warn)", pending: "var(--cb-primary)",
   approved: "var(--cb-up)", rejected: "var(--cb-down)", cancelled: "var(--cb-faint)", info: "var(--cb-faint)",
 };
+
+/* ── Connections (linked data sources) ────────────────────────────────── */
+export type ConnProvider = "bank" | "email";
+export interface Conn {
+  id: number; provider: ConnProvider; label: string; connected: boolean; lastSyncedAt: string | null;
+}
+export function connFromBackend(b: { id: number; provider: ConnProvider; label: string; connected: boolean; last_synced_at: string | null }): Conn {
+  return { id: b.id, provider: b.provider, label: b.label, connected: b.connected, lastSyncedAt: b.last_synced_at };
+}
 
 /* Live KPI figures computed straight from the claims (+ watched-sub count).
    Scope maps: Subscriptions = price-hike/cancellation, Refunds = refund/duplicate. */
@@ -1795,6 +1811,98 @@ function SubscriptionsView({ subs }: { subs: Sub[] }) {
 
 const agoMin = (iso: string) => Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
 
+/* =========================================================================
+   Settings — connected data sources, account, appearance. Real state: the
+   connection cards reflect the backend, and disconnecting stops that feed.
+   ========================================================================= */
+const CONN_META: Record<ConnProvider, { icon: LucideIcon; name: string; blurb: string }> = {
+  bank: { icon: Landmark, name: "Bank", blurb: "Reads your statement to find charges, hikes and duplicates." },
+  email: { icon: Mail, name: "Email", blurb: "Reads receipts & notices to find subscriptions and free trials." },
+};
+
+function SettingsView({ connections, onToggleConnection, onSync, syncing, userName, theme, onToggleTheme, onLogout }: {
+  connections: Conn[]; onToggleConnection?: (id: number, connected: boolean) => void;
+  onSync?: () => void; syncing?: boolean; userName: string;
+  theme: AvenorTheme; onToggleTheme: () => void; onLogout?: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-5">
+      <section className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="cb-muted text-[12.5px] font-semibold">Connections</p>
+            <p className="text-[15px] tracking-[-0.01em]">The sources Avenor watches on your behalf.</p>
+          </div>
+          {onSync && (
+            <button type="button" onClick={onSync} disabled={syncing} className="cb-btn cb-btn-ink cb-btn-sm disabled:opacity-80 disabled:cursor-progress">
+              {syncing ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" />Syncing…</> : <><RefreshCw size={15} aria-hidden="true" />Sync all</>}
+            </button>
+          )}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {connections.map((c, i) => {
+            const meta = CONN_META[c.provider];
+            return (
+              <Land key={c.id} i={i + 1} className="cb-pane flex flex-col gap-3 p-4" label={meta.name}>
+                <div className="flex items-start gap-3">
+                  <span className="cb-well grid h-10 w-10 flex-none place-items-center rounded-[13px] text-[var(--cb-primary)]"><meta.icon size={19} aria-hidden="true" /></span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <b className="text-[14.5px] font-semibold">{meta.name}</b>
+                      <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold" style={{ color: c.connected ? "var(--cb-up)" : "var(--cb-faint)" }}>
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: c.connected ? "var(--cb-up)" : "var(--cb-faint)" }} aria-hidden="true" />
+                        {c.connected ? "Connected" : "Disconnected"}
+                      </span>
+                    </div>
+                    <p className="cb-muted truncate text-[12.5px]">{c.label}</p>
+                  </div>
+                </div>
+                <p className="cb-faint text-[12px] leading-[1.5]">{meta.blurb}</p>
+                <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+                  <small className="cb-faint text-xs">{c.connected ? (c.lastSyncedAt ? `Synced ${relTime(agoMin(c.lastSyncedAt))}` : "Not synced yet") : "Paused"}</small>
+                  <button type="button" onClick={() => onToggleConnection?.(c.id, !c.connected)} className={`cb-btn cb-btn-sm ${c.connected ? "cb-btn-ghost" : "cb-btn-ink"}`}>
+                    {c.connected ? "Disconnect" : "Connect"}
+                  </button>
+                </div>
+              </Land>
+            );
+          })}
+          {!connections.length && (
+            <div className="cb-pane grid place-items-center gap-1 p-8 text-center sm:col-span-2">
+              <p className="text-[14px] font-semibold">No sources linked yet</p>
+              <p className="cb-muted text-[12.5px]">Run a sync and Avenor will link your bank and email automatically.</p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="grid gap-3 sm:grid-cols-2">
+        <Land i={3} className="cb-pane flex items-center justify-between gap-3 p-4" label="Account">
+          <div className="flex min-w-0 items-center gap-3">
+            <Avatar m={{ initials: initialsOf(userName) || "AM", name: userName, hue: 206 }} size={38} ring />
+            <div className="min-w-0">
+              <b className="block truncate text-[14.5px] font-semibold">{userName}</b>
+              <small className="cb-faint text-xs">Signed in</small>
+            </div>
+          </div>
+          {onLogout && (
+            <button type="button" onClick={onLogout} className="cb-btn cb-btn-ghost cb-btn-sm"><LogOut size={15} aria-hidden="true" />Log out</button>
+          )}
+        </Land>
+        <Land i={4} className="cb-pane flex items-center justify-between gap-3 p-4" label="Appearance">
+          <div className="min-w-0">
+            <b className="block text-[14.5px] font-semibold">Theme</b>
+            <small className="cb-faint text-xs">{theme === "dark" ? "Dark" : "Light"} mode</small>
+          </div>
+          <button type="button" onClick={onToggleTheme} className="cb-btn cb-btn-ghost cb-btn-sm">
+            {theme === "dark" ? <><Sun size={15} aria-hidden="true" />Light</> : <><Moon size={15} aria-hidden="true" />Dark</>}
+          </button>
+        </Land>
+      </section>
+    </div>
+  );
+}
+
 type View = "dashboard" | "claims" | "subscriptions" | "settings";
 
 interface NavItem { id: View; label: string; icon: LucideIcon }
@@ -1823,10 +1931,13 @@ export default function AvenorDashboard({
   notifications: notifProp,
   onMarkNotifRead,
   onMarkAllNotifsRead,
+  connections: connProp,
+  onToggleConnection,
 }: AvenorDashboardProps) {
   const controlled = claimsProp !== undefined;
   const subs = subsProp ?? SEED_SUBS;
   const notifs = notifProp ?? [];
+  const conns = connProp ?? [];
   const watchedCount = subs.filter((s) => s.status === "ACTIVE").length;
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -1892,6 +2003,8 @@ export default function AvenorDashboard({
     setStatus(id, "REJECTED", "You", "Cancelled the subscription instead of disputing."); setOpenClaim(null);
   };
   const scan = () => { toast("Syncing your bank statement…"); onScan?.(); };
+  const [syncing, setSyncing] = useState(false);
+  const syncAll = () => { setSyncing(true); scan(); window.setTimeout(() => setSyncing(false), 6500); };
   const advance = (id: string) => {
     if (controlled) { toast("Running the policy check…"); onAdvance?.(id); return; }
     const c = localClaims.find((x) => x.id === id);
@@ -2054,10 +2167,16 @@ export default function AvenorDashboard({
                 {view === "claims" && <ClaimsView claims={claims} onOpen={setOpenClaim} onScan={onScan ? scan : undefined} />}
                 {view === "subscriptions" && <SubscriptionsView subs={subs} />}
                 {view === "settings" && (
-                  <div className="cb-pane grid place-items-center gap-2 p-16 text-center">
-                    <h2 className="text-lg font-semibold">Settings</h2>
-                    <p className="cb-muted text-[13.5px]">Account, connected banks and notification preferences will live here.</p>
-                  </div>
+                  <SettingsView
+                    connections={conns}
+                    onToggleConnection={onToggleConnection}
+                    onSync={onScan ? syncAll : undefined}
+                    syncing={syncing}
+                    userName={userName}
+                    theme={theme}
+                    onToggleTheme={toggleTheme}
+                    onLogout={onLogout}
+                  />
                 )}
               </motion.div>
             </AnimatePresence>

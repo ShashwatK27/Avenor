@@ -2,29 +2,32 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import AvenorDashboard, { claimFromBackend, notifFromBackend, subFromBackend, type Claim, type Notif, type Sub } from "@/components/ui/avenor-dashboard";
-import { approveClaim, cancelClaim, fetchClaims, fetchNotifications, fetchSubscriptions, logout, markAllNotifsRead, markNotifRead, rejectClaim, syncBank, tokens, verifyClaim } from "@/lib/api";
+import AvenorDashboard, { claimFromBackend, connFromBackend, notifFromBackend, subFromBackend, type Claim, type Conn, type Notif, type Sub } from "@/components/ui/avenor-dashboard";
+import { approveClaim, cancelClaim, fetchClaims, fetchConnections, fetchNotifications, fetchSubscriptions, logout, markAllNotifsRead, markNotifRead, rejectClaim, setConnection, syncBank, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [subs, setSubs] = useState<Sub[]>([]);
   const [notifs, setNotifs] = useState<Notif[]>([]);
+  const [conns, setConns] = useState<Conn[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [userName, setUserName] = useState("there");
   const alive = useRef(true);
 
   const load = useCallback(async () => {
     try {
-      const [claimData, subData, notifData] = await Promise.all([
+      const [claimData, subData, notifData, connData] = await Promise.all([
         fetchClaims(),
         fetchSubscriptions().catch(() => []),
         fetchNotifications().catch(() => []),
+        fetchConnections().catch(() => []),
       ]);
       if (!alive.current) return;
       setClaims(claimData.map(claimFromBackend));
       setSubs(subData.map(subFromBackend));
       setNotifs(notifData.map(notifFromBackend));
+      setConns(connData.map(connFromBackend));
       setError(null);
     } catch (e) {
       if (!alive.current) return;
@@ -108,6 +111,12 @@ export default function DashboardPage() {
     try { await markAllNotifsRead(); } catch { /* ignore */ }
   }, []);
 
+  const onToggleConnection = useCallback(async (id: number, connected: boolean) => {
+    setConns((cs) => cs.map((c) => (c.id === id ? { ...c, connected } : c)));  // optimistic
+    try { await setConnection(id, connected); } catch { /* polling reconciles */ }
+    load();
+  }, [load]);
+
   const onLogout = useCallback(() => { logout(); router.replace("/login"); }, [router]);
 
   if (claims === null) {
@@ -127,6 +136,8 @@ export default function DashboardPage() {
       claims={claims}
       subscriptions={subs}
       notifications={notifs}
+      connections={conns}
+      onToggleConnection={onToggleConnection}
       onApprove={onApprove}
       onReject={onReject}
       onCancel={onCancel}

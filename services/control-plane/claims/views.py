@@ -29,10 +29,11 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Claim, Email, Notification, Subscription, Transaction
+from .models import Claim, Connection, Email, Notification, Subscription, Transaction
 from .mongo import get_db
 from .serializers import (
     ClaimSerializer,
+    ConnectionSerializer,
     EmailSerializer,
     NotificationSerializer,
     SubscriptionSerializer,
@@ -90,6 +91,29 @@ class MailViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
             email.is_read = True
             email.save(update_fields=["is_read"])
         return Response(EmailSerializer(email).data)
+
+
+class ConnectionViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
+    """The user's linked data sources (bank, email). Read-only, plus connect /
+    disconnect actions that the sync pipeline respects."""
+    queryset = Connection.objects.all()
+    serializer_class = ConnectionSerializer
+
+    @action(detail=True, methods=["post"])
+    def disconnect(self, request, pk=None):
+        """POST /api/connections/<id>/disconnect/ — stop syncing this source."""
+        conn = self.get_object()
+        conn.connected = False
+        conn.save(update_fields=["connected"])
+        return Response(ConnectionSerializer(conn).data)
+
+    @action(detail=True, methods=["post"])
+    def connect(self, request, pk=None):
+        """POST /api/connections/<id>/connect/ — resume syncing this source."""
+        conn = self.get_object()
+        conn.connected = True
+        conn.save(update_fields=["connected"])
+        return Response(ConnectionSerializer(conn).data)
 
 
 class NotificationViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):

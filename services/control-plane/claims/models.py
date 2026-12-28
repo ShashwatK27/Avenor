@@ -185,6 +185,32 @@ class Claim(models.Model):
         return f"{self.claim_type} @ {self.merchant_name} [{self.status}]"
 
 
+class Connection(models.Model):
+    """A linked data source the user connected to Avenor (their bank, their
+    email). Holds the connection state the Settings page shows and the sync
+    pipeline respects — a disconnected source is skipped on the next sync."""
+
+    class Provider(models.TextChoices):
+        BANK = "bank", "Bank"
+        EMAIL = "email", "Email"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="connections",
+    )
+    provider = models.CharField(max_length=16, choices=Provider.choices)
+    label = models.CharField(max_length=120)        # e.g. "Northwind Bank"
+    connected = models.BooleanField(default=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("user", "provider")
+        ordering = ["provider"]
+
+    def __str__(self):
+        return f"{self.get_provider_display()} — {self.label} ({self.user})"
+
+
 class Notification(models.Model):
     """Avenor talking TO the user — the bell. Created as claims move through the
     pipeline (overcharge found, action needed, refund approved, declined,
