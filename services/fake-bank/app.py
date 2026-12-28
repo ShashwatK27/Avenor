@@ -13,6 +13,7 @@ bank descriptors — the same shape a real BankConnector would.
 State is in memory; /reset clears it.
 """
 
+import hmac
 import os
 import threading
 from datetime import datetime, timezone
@@ -75,7 +76,7 @@ def charge():
 def transactions(ref):
     """Avenor pulls the statement here. Requires Authorization: Bearer <token>."""
     auth = request.headers.get("Authorization", "")
-    if auth != f"Bearer {BANK_API_TOKEN}":
+    if not hmac.compare_digest(auth, f"Bearer {BANK_API_TOKEN}"):
         return jsonify({"error": "unauthorized"}), 401
     with _LOCK:
         txns = list(_acct(ref)["transactions"])

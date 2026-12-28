@@ -75,7 +75,19 @@ export async function register(username: string, password: string, email: string
   tokens.set(data.access, data.refresh);
 }
 
-export function logout() { tokens.clear(); }
+export function logout() {
+  // Best-effort server-side revocation (blacklist the refresh token), then
+  // clear locally regardless of the result.
+  const refresh = tokens.refresh;
+  if (refresh) {
+    fetch("/api/auth/logout/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh }),
+    }).catch(() => { /* clearing locally is enough */ });
+  }
+  tokens.clear();
+}
 
 /* ── Backend claim shape (from ClaimSerializer) ───────────────────────── */
 export interface BackendClaim {

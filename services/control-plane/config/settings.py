@@ -14,6 +14,8 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -24,17 +26,26 @@ def env(key, default=None):
     return os.environ.get(key, default)
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.1/howto/deployment/checklist/
+def secret(key, dev_default):
+    """A secret that MUST be set in production. In DEBUG we fall back to a
+    well-known dev value; with DEBUG off we refuse to boot if it's missing, so
+    an insecure default can never silently reach production."""
+    val = os.environ.get(key)
+    if val:
+        return val
+    if DEBUG:
+        return dev_default
+    raise ImproperlyConfigured(f"{key} must be set when DEBUG is off.")
 
-# SECURITY WARNING: keep the secret key used in production secret!
-# In dev we fall back to the generated key; in prod you'd set DJANGO_SECRET_KEY.
-SECRET_KEY = env('DJANGO_SECRET_KEY',
-                 'django-insecure-2sug5c%65hhetyc9(t2j4sks4xqvzdnuu(jn)js)!=*(kkxhq#')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-# "1"/"true" -> True. Defaults to True for local dev.
-DEBUG = env('DJANGO_DEBUG', '1') in ('1', 'true', 'True')
+# Defaults to OFF (fail safe); set DJANGO_DEBUG=1 locally for dev.
+DEBUG = env('DJANGO_DEBUG', '0') in ('1', 'true', 'True')
+
+# SECURITY WARNING: keep the secret key used in production secret!
+# SimpleJWT signs tokens with this key, so a known value = forgeable logins.
+SECRET_KEY = secret('DJANGO_SECRET_KEY',
+                    'django-insecure-2sug5c%65hhetyc9(t2j4sks4xqvzdnuu(jn)js)!=*(kkxhq#')
 
 # Which hostnames this server will answer to. Space-separated in the env var.
 # 'control-plane' is here so OTHER containers (the Celery worker's Executor)
@@ -57,6 +68,7 @@ INSTALLED_APPS = [
 
     # Third-party
     'rest_framework',  # Django REST Framework: builds our JSON API
+    'rest_framework_simplejwt.token_blacklist',  # lets us revoke refresh tokens
 
     # Local apps
     'claims',  # subscriptions, transactions, and the claim state machine
@@ -168,13 +180,36 @@ REST_FRAMEWORK = {
     # Long lists come back in pages of 25 instead of all at once.
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 25,
+    # Throttle rates. We don't set DEFAULT_THROTTLE_CLASSES (that would throttle
+    # the dashboard's polling); instead the auth views opt in to the "auth"
+    # scope to blunt brute-force / credential stuffing.
+    'DEFAULT_THROTTLE_RATES': {'auth': '10/min'},
 }
 
-# JWT token lifetimes.
+# JWT token lifetimes + revocation.
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),   # short-lived, sent everywhere
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),      # used only to mint new access tokens
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),      # idle-logout window
+    # Each refresh issues a NEW refresh token and blacklists the old one, so a
+    # stolen refresh token has a short useful life and an active user stays in.
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
 }
+
+# ----------------------------------------------------------------
+# Transport & cookie hardening — only enforced with DEBUG off, so local
+# http dev is unaffected. Behind a TLS-terminating proxy in production.
+# ----------------------------------------------------------------
+if not DEBUG:
+    SECURE_SSL_REDIRECT = True
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 365
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    X_FRAME_OPTIONS = 'DENY'
 
 
 # ----------------------------------------------------------------
@@ -215,7 +250,7 @@ MOCK_MERCHANT_URL = env(
 # X-Avenor-Signature: sha256=<hex>). Set a strong value in .env for
 # anything real; empty disables the check (local dev only).
 # ----------------------------------------------------------------
-WEBHOOK_SECRET = env('WEBHOOK_SECRET', 'dev-webhook-secret-change-me')
+WEBHOOK_SECRET = secret('WEBHOOK_SECRET', 'dev-webhook-secret-change-me')
 
 # ----------------------------------------------------------------
 # Demo bot companies (services/merchant-sim). Each runs as its own
@@ -239,4 +274,4 @@ DEMO_MERCHANTS = {
 # same BankConnector later.
 # ----------------------------------------------------------------
 BANK_API_URL = env('BANK_API_URL', 'http://fake-bank:5000')
-BANK_API_TOKEN = env('BANK_API_TOKEN', 'dev-bank-token')
+BANK_API_TOKEN = secret('BANK_API_TOKEN', 'dev-bank-token')

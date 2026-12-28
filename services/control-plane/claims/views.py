@@ -22,12 +22,26 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from rest_framework import mixins
 from rest_framework import status as http_status
 from rest_framework import viewsets
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework.throttling import AnonRateThrottle
+from rest_framework_simplejwt.tokens import RefreshToken, TokenError
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+
+class AuthRateThrottle(AnonRateThrottle):
+    """Rate-limit the unauthenticated auth endpoints (login/register) by IP to
+    blunt brute-force and credential stuffing. Rate from the 'auth' scope."""
+    scope = "auth"
+
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    """Login (JWT obtain) with the auth throttle applied."""
+    throttle_classes = [AuthRateThrottle]
 
 from .models import Claim, Connection, Email, Notification, Subscription, Transaction
 from .mongo import get_db
@@ -61,12 +75,16 @@ class OwnedByUserMixin:
         serializer.save(user=self.request.user)
 
 
-class SubscriptionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
+class SubscriptionViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
+    # Read-only to clients: subscriptions are created only by the connectors /
+    # signed webhooks, never by a direct client write.
     queryset = Subscription.objects.all()
     serializer_class = SubscriptionSerializer
 
 
-class TransactionViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
+class TransactionViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
+    # Read-only to clients: transactions come only from the bank connector /
+    # signed charge webhook — a client can't fabricate financial history.
     queryset = Transaction.objects.all()
     serializer_class = TransactionSerializer
 
@@ -138,7 +156,12 @@ class NotificationViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
         return Response(NotificationSerializer(note).data)
 
 
-class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
+class ClaimViewSet(OwnedByUserMixin, mixins.ListModelMixin,
+                   mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    # Claims are NOT client-writable: no create/update/delete. They appear only
+    # via detection + the Policy Verifier, and move only through the state-machine
+    # actions below (verify/approve/reject/cancel). This stops a client from
+    # POSTing a self-approved refund with a forged citation + amount.
     queryset = Claim.objects.all()
     serializer_class = ClaimSerializer
 
@@ -275,6 +298,7 @@ class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):
 # =============================================================
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([AuthRateThrottle])
 def register(request):
     """POST /api/auth/register/  {username, password, email?}
     Creates the user (if the name is free) and returns {access, refresh}."""
@@ -291,7 +315,8 @@ def register(request):
 
     User = get_user_model()
     if User.objects.filter(username__iexact=username).exists():
-        return Response({"error": "That username is already taken."},
+        # Deliberately generic so this isn't a username-enumeration oracle.
+        return Response({"error": "Could not create the account with those details."},
                         status=http_status.HTTP_400_BAD_REQUEST)
 
     user = User.objects.create_user(username=username, password=password, email=email)
@@ -300,6 +325,20 @@ def register(request):
         {"access": str(refresh.access_token), "refresh": str(refresh)},
         status=http_status.HTTP_201_CREATED,
     )
+
+
+@api_view(["POST"])
+def logout_view(request):
+    """POST /api/auth/logout/  {refresh}
+    Blacklist the refresh token so it can't mint new access tokens. Best effort:
+    an already-invalid token still returns success (idempotent sign-out)."""
+    token = request.data.get("refresh")
+    if token:
+        try:
+            RefreshToken(token).blacklist()
+        except TokenError:
+            pass
+    return Response(status=http_status.HTTP_205_RESET_CONTENT)
 
 
 # =============================================================
@@ -344,16 +383,18 @@ def charge_webhook(request):
     inserted = db.raw_events.insert_one({
         "source": "billing_webhook",
         "raw_payload": payload,
-        "received_at": timezone.now().isoformat(),
+        # A real datetime (not a string) so the TTL index can expire old rows.
+        "received_at": timezone.now(),
     })
     mongo_id = str(inserted.inserted_id)
 
     # --- 2) Figure out WHOSE charge this is (demo: account_ref=username) ---
+    # Require an exact match — no silent fallback to "the first user", which
+    # would misattribute a mis-addressed event to an arbitrary account.
     User = get_user_model()
-    user = (User.objects.filter(username=payload.get("account_ref")).first()
-            or User.objects.first())
+    user = User.objects.filter(username=payload.get("account_ref")).first()
     if user is None:
-        return Response({"error": "no users exist to attach this charge to"},
+        return Response({"error": "unknown account_ref"},
                         status=http_status.HTTP_400_BAD_REQUEST)
 
     # --- 3) Pull the CLEAN fields out of the messy shape ---
@@ -425,10 +466,9 @@ def mail_inbound(request):
 
     payload = request.data
     User = get_user_model()
-    user = (User.objects.filter(username=payload.get("account_ref")).first()
-            or User.objects.first())
+    user = User.objects.filter(username=payload.get("account_ref")).first()
     if user is None:
-        return Response({"error": "no users exist to deliver mail to"},
+        return Response({"error": "unknown account_ref"},
                         status=http_status.HTTP_400_BAD_REQUEST)
 
     email = Email.objects.create(

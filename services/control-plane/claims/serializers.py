@@ -68,8 +68,8 @@ class ClaimSerializer(serializers.ModelSerializer):
             "status", "policy_citation", "merchant_reference",
             "langgraph_thread_id", "created_at", "resolved_at",
         ]
-        # status/resolved_at/merchant_reference change ONLY via the state
-        # machine + executor, never by a direct write from a client.
-        read_only_fields = [
-            "status", "resolved_at", "merchant_reference", "created_at",
-        ]
+        # Everything is read-only to clients: claims are produced by detection +
+        # the Policy Verifier and only move through the state-machine endpoints.
+        # In particular estimated_refund and policy_citation must never be
+        # client-settable (the merchant trusts the citation).
+        read_only_fields = fields
