@@ -29,11 +29,12 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Claim, Email, Subscription, Transaction
+from .models import Claim, Email, Notification, Subscription, Transaction
 from .mongo import get_db
 from .serializers import (
     ClaimSerializer,
     EmailSerializer,
+    NotificationSerializer,
     SubscriptionSerializer,
     TransactionSerializer,
 )
@@ -83,6 +84,28 @@ class MailViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
             email.is_read = True
             email.save(update_fields=["is_read"])
         return Response(EmailSerializer(email).data)
+
+
+class NotificationViewSet(OwnedByUserMixin, viewsets.ReadOnlyModelViewSet):
+    """The bell. Avenor's own notifications to the user. Read-only to clients
+    (they're created by the pipeline), plus actions to mark them read."""
+    queryset = Notification.objects.all()
+    serializer_class = NotificationSerializer
+
+    @action(detail=False, methods=["post"])
+    def read_all(self, request):
+        """POST /api/notifications/read_all/ — mark every one read."""
+        n = self.get_queryset().filter(is_read=False).update(is_read=True)
+        return Response({"marked_read": n})
+
+    @action(detail=True, methods=["post"])
+    def read(self, request, pk=None):
+        """POST /api/notifications/<id>/read/ — mark one read."""
+        note = self.get_object()
+        if not note.is_read:
+            note.is_read = True
+            note.save(update_fields=["is_read"])
+        return Response(NotificationSerializer(note).data)
 
 
 class ClaimViewSet(OwnedByUserMixin, viewsets.ModelViewSet):

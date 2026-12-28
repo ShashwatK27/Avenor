@@ -2,29 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import AvenorDashboard, { claimFromBackend, mailFromBackend, subFromBackend, type Claim, type Mail, type Sub } from "@/components/ui/avenor-dashboard";
-import { approveClaim, fetchClaims, fetchMail, fetchSubscriptions, logout, markAllMailRead, markMailRead, rejectClaim, syncBank, tokens, verifyClaim } from "@/lib/api";
+import AvenorDashboard, { claimFromBackend, notifFromBackend, subFromBackend, type Claim, type Notif, type Sub } from "@/components/ui/avenor-dashboard";
+import { approveClaim, fetchClaims, fetchNotifications, fetchSubscriptions, logout, markAllNotifsRead, markNotifRead, rejectClaim, syncBank, tokens, verifyClaim } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [subs, setSubs] = useState<Sub[]>([]);
-  const [mail, setMail] = useState<Mail[]>([]);
+  const [notifs, setNotifs] = useState<Notif[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [userName, setUserName] = useState("there");
   const alive = useRef(true);
 
   const load = useCallback(async () => {
     try {
-      const [claimData, subData, mailData] = await Promise.all([
+      const [claimData, subData, notifData] = await Promise.all([
         fetchClaims(),
         fetchSubscriptions().catch(() => []),
-        fetchMail().catch(() => []),
+        fetchNotifications().catch(() => []),
       ]);
       if (!alive.current) return;
       setClaims(claimData.map(claimFromBackend));
       setSubs(subData.map(subFromBackend));
-      setMail(mailData.map(mailFromBackend));
+      setNotifs(notifData.map(notifFromBackend));
       setError(null);
     } catch (e) {
       if (!alive.current) return;
@@ -89,14 +89,14 @@ export default function DashboardPage() {
     window.setTimeout(load, 6000);
   }, [load]);
 
-  const onMarkRead = useCallback(async (id: number) => {
-    setMail((ms) => ms.map((m) => (m.id === id ? { ...m, read: true } : m)));  // optimistic
-    try { await markMailRead(id); } catch { /* polling reconciles */ }
+  const onMarkNotifRead = useCallback(async (id: number) => {
+    setNotifs((ns) => ns.map((n) => (n.id === id ? { ...n, read: true } : n)));  // optimistic
+    try { await markNotifRead(id); } catch { /* polling reconciles */ }
   }, []);
 
-  const onMarkAllRead = useCallback(async () => {
-    setMail((ms) => ms.map((m) => ({ ...m, read: true })));
-    try { await markAllMailRead(); } catch { /* ignore */ }
+  const onMarkAllNotifsRead = useCallback(async () => {
+    setNotifs((ns) => ns.map((n) => ({ ...n, read: true })));
+    try { await markAllNotifsRead(); } catch { /* ignore */ }
   }, []);
 
   const onLogout = useCallback(() => { logout(); router.replace("/login"); }, [router]);
@@ -117,13 +117,13 @@ export default function DashboardPage() {
       userName={userName}
       claims={claims}
       subscriptions={subs}
-      mail={mail}
+      notifications={notifs}
       onApprove={onApprove}
       onReject={onReject}
       onAdvance={onAdvance}
       onScan={onScan}
-      onMarkRead={onMarkRead}
-      onMarkAllRead={onMarkAllRead}
+      onMarkNotifRead={onMarkNotifRead}
+      onMarkAllNotifsRead={onMarkAllNotifsRead}
       onLogout={onLogout}
     />
   );

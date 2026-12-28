@@ -185,6 +185,32 @@ class Claim(models.Model):
         return f"{self.claim_type} @ {self.merchant_name} [{self.status}]"
 
 
+class Notification(models.Model):
+    """Avenor talking TO the user — the bell. Created as claims move through the
+    pipeline (overcharge found, action needed, refund approved, declined,
+    subscription cancelled). This is Avenor's own channel, distinct from the
+    simulated email inbox the connectors read."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications",
+    )
+    title = models.CharField(max_length=160)
+    body = models.TextField(blank=True, default="")
+    # hike | duplicate | pending | approved | rejected | cancelled | info
+    kind = models.CharField(max_length=24, default="info")
+    claim = models.ForeignKey(
+        "Claim", on_delete=models.SET_NULL, null=True, blank=True, related_name="notifications",
+    )
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.title} ({self.user})"
+
+
 class Email(models.Model):
     """An email in the USER's mailbox. The bot companies deliver their receipts,
     price notices and claim responses here (via the signed /api/webhooks/mail/

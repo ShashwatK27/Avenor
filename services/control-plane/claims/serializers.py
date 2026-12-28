@@ -9,7 +9,7 @@ approve/reject endpoints, never by a client PATCHing it to "RESOLVED".
 
 from rest_framework import serializers
 
-from .models import Claim, Email, Subscription, Transaction
+from .models import Claim, Email, Notification, Subscription, Transaction
 
 
 class SubscriptionSerializer(serializers.ModelSerializer):
@@ -44,6 +44,13 @@ class EmailSerializer(serializers.ModelSerializer):
             "sender", "sender_name", "subject", "body",
             "kind", "merchant_name", "created_at",
         ]
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = ["id", "title", "body", "kind", "claim", "is_read", "created_at"]
+        read_only_fields = ["title", "body", "kind", "claim", "created_at"]
 
 
 class ClaimSerializer(serializers.ModelSerializer):

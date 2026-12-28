@@ -132,10 +132,21 @@ def verify_and_advance(claim: Claim, situation: str = "", *, use_cache: bool = T
     claim.policy_citation = verdict.get("cited_clause") or ""
     claim.save(update_fields=["policy_citation"])
 
+    from .notifications import notify
+
     if verdict.get("eligible"):
         claim.transition_to(Claim.Status.POLICY_CHECKED)
         claim.transition_to(Claim.Status.PENDING_APPROVAL)
+        notify(claim.user,
+               f"Action needed: {claim.merchant_name}",
+               f"Avenor prepared a claim for ${claim.estimated_refund}. "
+               f"Approve it to file, or cancel the subscription.",
+               kind="pending", claim=claim)
     else:
         claim.transition_to(Claim.Status.REJECTED)
+        notify(claim.user,
+               f"No claim at {claim.merchant_name}",
+               "The merchant's policy doesn't support this one, so Avenor didn't file it.",
+               kind="rejected", claim=claim)
 
     return verdict

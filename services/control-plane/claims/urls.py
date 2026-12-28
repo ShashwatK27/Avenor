@@ -10,6 +10,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     ClaimViewSet,
     MailViewSet,
+    NotificationViewSet,
     SubscriptionViewSet,
     TransactionViewSet,
     bank_sync,
@@ -23,6 +24,7 @@ router.register(r"claims", ClaimViewSet, basename="claim")
 router.register(r"subscriptions", SubscriptionViewSet, basename="subscription")
 router.register(r"transactions", TransactionViewSet, basename="transaction")
 router.register(r"mail", MailViewSet, basename="mail")
+router.register(r"notifications", NotificationViewSet, basename="notification")
 
 # Explicit paths FIRST so e.g. /webhooks/mail/ isn't captured by a router route.
 urlpatterns = [

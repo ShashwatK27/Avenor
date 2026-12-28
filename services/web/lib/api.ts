@@ -150,29 +150,27 @@ export async function syncBank(): Promise<void> {
 }
 
 /* ── Mailbox (from EmailSerializer) ───────────────────────────────────── */
-export interface BackendEmail {
+export interface BackendNotification {
   id: number;
-  sender: string;
-  sender_name: string;
-  subject: string;
+  title: string;
   body: string;
-  kind: "receipt" | "price_notice" | "claim_approved" | "claim_denied" | "alert" | "message";
-  merchant_name: string;
+  kind: "hike" | "duplicate" | "pending" | "approved" | "rejected" | "cancelled" | "info";
+  claim: number | null;
   is_read: boolean;
   created_at: string;
 }
 
-export async function fetchMail(): Promise<BackendEmail[]> {
-  const res = await authFetch("/api/mail/");
-  if (!res.ok) throw new ApiError(res.status, "Could not load your mailbox.");
-  const data: Paginated<BackendEmail> | BackendEmail[] = await res.json();
+export async function fetchNotifications(): Promise<BackendNotification[]> {
+  const res = await authFetch("/api/notifications/");
+  if (!res.ok) throw new ApiError(res.status, "Could not load your notifications.");
+  const data: Paginated<BackendNotification> | BackendNotification[] = await res.json();
   return Array.isArray(data) ? data : data.results;
 }
 
-export async function markMailRead(id: number): Promise<void> {
-  await authFetch(`/api/mail/${id}/read/`, { method: "POST" });
+export async function markNotifRead(id: number): Promise<void> {
+  await authFetch(`/api/notifications/${id}/read/`, { method: "POST" });
 }
 
-export async function markAllMailRead(): Promise<void> {
-  await authFetch("/api/mail/read_all/", { method: "POST" });
+export async function markAllNotifsRead(): Promise<void> {
+  await authFetch("/api/notifications/read_all/", { method: "POST" });
 }

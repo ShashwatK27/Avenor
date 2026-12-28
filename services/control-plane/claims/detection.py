@@ -17,6 +17,7 @@ from decimal import Decimal
 from django.db import connection
 
 from .models import Claim
+from .notifications import notify
 
 # {user_filter} is swapped for a WHERE clause when we scan a single user.
 _PRICE_HIKE_SQL = """
@@ -93,6 +94,12 @@ def detect_price_hikes(user_id=None):
     for row in find_price_hikes(user_id):
         overcharge = row["new_amount"] - row["prev_amount"]
         claim, created = _open_claim(row, overcharge)
+        if created:
+            notify(claim.user,
+                   f"Possible overcharge at {claim.merchant_name}",
+                   f"Your price rose to ${row['new_amount']} (+{row['pct_change']}%). "
+                   f"Avenor is checking the policy.",
+                   kind="hike", claim=claim)
         results.append({
             "id": claim.id,
             "created": created,
@@ -176,6 +183,11 @@ def detect_duplicates(user_id=None):
     results = []
     for row in find_duplicates(user_id):
         claim, created = _open_duplicate_claim(row)
+        if created:
+            notify(claim.user,
+                   f"Duplicate charge at {claim.merchant_name}",
+                   f"You were billed ${row['amount']} twice. Avenor is checking the policy.",
+                   kind="duplicate", claim=claim)
         results.append({
             "id": claim.id,
             "created": created,

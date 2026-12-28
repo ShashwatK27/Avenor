@@ -133,12 +133,22 @@ def submit_claim_task(claim_id: int) -> dict:
         # retried. (A production version would schedule an automatic retry.)
         return {"error": f"merchant call failed: {exc}", "claim_id": claim_id}
 
+    from .notifications import notify
+
     if result.get("decision") == "APPROVED":
         claim.merchant_reference = result.get("reference", "")
         claim.save(update_fields=["merchant_reference"])
         claim.transition_to(Claim.Status.RESOLVED)
+        notify(claim.user,
+               f"Refund approved: ${claim.estimated_refund} from {claim.merchant_name}",
+               f"The merchant accepted your claim. Reference {claim.merchant_reference}.",
+               kind="approved", claim=claim)
     else:
         claim.transition_to(Claim.Status.REJECTED)
+        notify(claim.user,
+               f"{claim.merchant_name} declined your claim",
+               "The merchant didn't accept this claim.",
+               kind="rejected", claim=claim)
 
     return {"claim_id": claim_id, "final_status": claim.status,
             "decision": result.get("decision"),
