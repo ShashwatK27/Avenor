@@ -24,7 +24,7 @@ from .notifications import notify
 
 # How a messy bank descriptor maps to a clean merchant name. First match wins.
 # A real connector would use fuzzy matching / an LLM for the long tail; the
-# deterministic rules here keep the demo fast and offline (no Gemini needed).
+# deterministic rules here keep the demo fast and offline (no Groq needed).
 _DESCRIPTOR_RULES = [
     ("NETFLIX", "Netflix"),
     ("SPOTIFY", "Spotify"),

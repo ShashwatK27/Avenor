@@ -42,7 +42,7 @@ jobs:
       REDIS_HOST: localhost
       REDIS_PORT: 6379
       DJANGO_SECRET_KEY: ci-test-secret-not-used-in-prod
-      # No GEMINI_API_KEY: the suite mocks the LLM, so none is needed.
+      # No GROQ_API_KEY: the suite mocks the LLM, so none is needed.
 
     defaults:
       run:

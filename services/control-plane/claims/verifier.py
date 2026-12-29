@@ -3,7 +3,7 @@ The Policy Verifier: the heart of "grounded" AI decisions.
 
 Given a claim situation (e.g. "flight delayed 3.5 hours"), it:
   1. RETRIEVES the most relevant policy clauses for that merchant (vector search),
-  2. asks Gemini to decide eligibility USING ONLY those clauses,
+  2. asks the LLM (Groq) to decide eligibility USING ONLY those clauses,
   3. returns a structured verdict that CITES the exact clause it relied on.
 
 Because the model is handed the real policy text and told to cite it, it can't
@@ -110,7 +110,7 @@ def verify_and_advance(claim: Claim, situation: str = "", *, use_cache: bool = T
     never push a claim straight to SUBMITTED — the human gate always stands.
 
     The verdict is cached per (merchant, claim type): the first claim of a kind
-    calls Gemini; the rest reuse the stored verdict and resolve instantly. Pass
+    calls Groq; the rest reuse the stored verdict and resolve instantly. Pass
     use_cache=False to force a fresh check. Returns the verdict dict."""
     situation = situation or _situation_for(claim)
 

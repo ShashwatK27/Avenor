@@ -9,7 +9,7 @@ psycopg2-binary==2.9.10            # PostgreSQL driver so Django can talk to Pos
 pymongo==4.10.1                    # MongoDB driver (raw document store)
 pgvector==0.3.6                    # Django field + helpers for the Postgres vector type
 fastembed==0.4.2                   # lightweight local text embeddings (all-MiniLM-L6-v2, 384-dim)
-google-genai==1.8.0                # Google Gemini SDK (the reasoning LLM)
+groq==1.7.0                        # Groq SDK (reasoning LLM — open models over an OpenAI-style chat API)
 python-dotenv==1.0.1               # load settings from environment / .env
 celery==5.4.0                      # background task queue (runs slow work off the web request)
 redis==6.1.0                       # Python Redis client — Celery's link to the Redis broker (kombu needs >=6.1)

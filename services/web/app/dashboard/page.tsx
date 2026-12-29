@@ -88,7 +88,7 @@ export default function DashboardPage() {
     const bid = findBackendId(id);
     if (bid == null) return;
     // Only DETECTED claims can be verified; the worker runs the policy check
-    // (RAG + Gemini) and advances to pending/ rejected. Polling shows the result.
+    // (RAG + Groq) and advances to pending/ rejected. Polling shows the result.
     try { await verifyClaim(bid); } catch { /* ignore */ }
     load();
   }, [findBackendId, load]);

@@ -185,7 +185,7 @@ class ClaimViewSet(OwnedByUserMixin, mixins.ListModelMixin,
     @action(detail=True, methods=["post"])
     def verify(self, request, pk=None):
         """POST /api/claims/<id>/verify/
-        QUEUE the Policy Verifier (RAG + Gemini) to run in the background.
+        QUEUE the Policy Verifier (RAG + Groq) to run in the background.
         Returns immediately with 202 Accepted — it does NOT wait for the slow
         AI call. A Celery worker picks up the job and advances the claim to
         PENDING_APPROVAL (if eligible) or REJECTED. Poll GET /api/claims/<id>/

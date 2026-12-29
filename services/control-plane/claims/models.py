@@ -270,7 +270,7 @@ class PolicyVerdict(models.Model):
     """A cached Policy-Verifier result for a (merchant, claim type) pair.
 
     The grounded verdict for, say, a Netflix price hike is the same every time
-    (the policy doesn't change between claims), so we compute it with Gemini
+    (the policy doesn't change between claims), so we compute it with Groq
     ONCE and reuse it. This is the main cure for slow policy checks: the first
     claim of a kind pays the LLM latency; every claim after it is instant.
     Clearing this row (or the admin 'recheck') forces a fresh verification."""

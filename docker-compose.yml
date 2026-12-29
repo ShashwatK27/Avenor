@@ -139,7 +139,7 @@ services:
   # -----------------------------------------------------------
   # Celery worker — the "cook". Same code/image as control-plane,
   # but instead of serving HTTP it runs the Celery worker loop:
-  # pull job tickets off Redis and execute them (the slow Gemini
+  # pull job tickets off Redis and execute them (the slow Groq
   # verification). Scale it later with `--scale worker=3`.
   # -----------------------------------------------------------
   worker:

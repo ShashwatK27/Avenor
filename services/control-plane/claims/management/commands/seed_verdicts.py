@@ -2,8 +2,8 @@
 Warm the Policy-Verifier cache for the five demo bot companies:
   python manage.py seed_verdicts
 
-Why: verification runs on Gemini (RAG-grounded), and the free tier is both slow
-and hard-capped (20 requests/day). The PolicyVerdict cache means each
+Why: verification runs on Groq (RAG-grounded), and the free tier is
+rate-limited. The PolicyVerdict cache means each
 (merchant, claim type) is only ever verified once; this command pre-fills it so
 the live demo never stalls on a quota/outage. The verdicts and citations below
 match what the grounded verifier concludes from each company's seeded policy

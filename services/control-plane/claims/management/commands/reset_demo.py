@@ -11,7 +11,7 @@ What it does:
     statements, inboxes/outboxes and current prices go back to baseline).
 
 What it keeps: the user account, seeded policies, and the warmed PolicyVerdict
-cache — so the next 'Sync bank' demo runs instantly without a Gemini call.
+cache — so the next 'Sync bank' demo runs instantly without a Groq call.
 """
 
 import requests

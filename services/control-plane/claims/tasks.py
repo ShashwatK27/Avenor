@@ -6,7 +6,7 @@ A @shared_task function is just a normal function with a superpower: calling
 `verify_claim_task.delay(claim_id)` does NOT run it here and now — it writes a
 ticket to Redis and returns instantly. A separate worker process picks up the
 ticket and runs the function. That's how the web request stays fast even
-though the Gemini call is slow.
+though the Groq call is slow.
 
 Note we pass the claim's id (a number), not the Claim object. Tickets travel
 through Redis as JSON, so they must be simple data; the worker re-loads the
@@ -106,7 +106,7 @@ def cancel_subscription_task(merchant_name: str, user_id: int) -> dict:
 def verify_claim_task(self, claim_id: int, situation: str = "") -> dict:
     """Run the Policy Verifier on one claim, in the background.
 
-    The Gemini free tier is flaky (503 "high demand"). llm.py already does a
+    Groq can rate-limit (429) or blip (5xx) under load. llm.py already does a
     few fast in-call retries; on top of that we retry the whole task at the
     Celery level with spaced backoff (20s, 40s, 60s, ... up to 5 times) so a
     transient outage self-heals instead of stranding the claim at DETECTED.

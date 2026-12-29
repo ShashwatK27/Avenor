@@ -1,5 +1,5 @@
 """
-Demo the Policy Verifier (RAG + Gemini):
+Demo the Policy Verifier (RAG + Groq):
   python manage.py verify_claim --merchant IndiGo "my flight was delayed 3.5 hours"
 """
 
@@ -9,7 +9,7 @@ from claims.verifier import verify_claim
 
 
 class Command(BaseCommand):
-    help = "Check a claim's eligibility against policy using RAG + Gemini."
+    help = "Check a claim's eligibility against policy using RAG + Groq."
 
     def add_arguments(self, parser):
         parser.add_argument("situation", type=str, help="the claim in plain English")

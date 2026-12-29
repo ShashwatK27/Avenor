@@ -1,5 +1,5 @@
 """verify_and_advance: the grounded verdict -> state-machine bridge.
-The LLM (verify_claim) is mocked so no Gemini/embedding calls happen."""
+The LLM (verify_claim) is mocked so no Groq/embedding calls happen."""
 
 import pytest
 
@@ -39,7 +39,7 @@ def test_not_eligible_is_rejected(user, monkeypatch):
 
 
 def test_verdict_is_cached_so_second_claim_skips_the_llm(user, monkeypatch):
-    """The slow Gemini call must run once per (merchant, claim type); the next
+    """The slow Groq call must run once per (merchant, claim type); the next
     claim of the same kind reuses the cached verdict (the latency fix)."""
     calls = {"n": 0}
 
